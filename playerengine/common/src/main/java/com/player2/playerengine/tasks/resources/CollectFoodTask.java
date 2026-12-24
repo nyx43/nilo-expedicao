@@ -14,7 +14,6 @@ import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.MiningRequirement;
 import com.player2.playerengine.util.RecipeTarget;
 import com.player2.playerengine.util.SmeltTarget;
-import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.time.TimerGame;
 import java.util.Arrays;
 import java.util.Objects;
@@ -118,20 +117,19 @@ public class CollectFoodTask extends Task {
             && !this.currentResourceTask.thisOrChildAreTimedOut()) {
             return this.currentResourceTask;
          } else {
-            double potentialFood = StorageHelper.calculateInventoryFoodScore(this.controller);
-            if (potentialFood >= this.unitsNeeded) {
-               if (this.controller.getItemStorage().getItemCount(Items.HAY_BLOCK) >= 1) {
-                  this.setDebugState("Crafting wheat from hay");
-                  this.currentResourceTask = new CraftInInventoryTask(
-                     new RecipeTarget(Items.WHEAT, 9, CraftingRecipe.newShapedRecipe("wheat", new ItemTarget[]{new ItemTarget(Items.HAY_BLOCK, 1)}, 9))
-                  );
-                  return this.currentResourceTask;
-               }
-
+            if (calculateReadyFoodScore(this.controller) < this.unitsNeeded) {
                if (this.controller.getItemStorage().getItemCount(Items.WHEAT) >= 3) {
                   this.setDebugState("Crafting bread");
                   this.currentResourceTask = new CraftInTableTask(
                      new RecipeTarget(Items.BREAD, 1, CraftingRecipe.newShapedRecipe("bread", new ItemTarget[]{new ItemTarget(Items.WHEAT, 3)}, 1))
+                  );
+                  return this.currentResourceTask;
+               }
+
+               if (this.controller.getItemStorage().getItemCount(Items.HAY_BLOCK) >= 1) {
+                  this.setDebugState("Crafting wheat from hay");
+                  this.currentResourceTask = new CraftInInventoryTask(
+                     new RecipeTarget(Items.WHEAT, 9, CraftingRecipe.newShapedRecipe("wheat", new ItemTarget[]{new ItemTarget(Items.HAY_BLOCK, 1)}, 9))
                   );
                   return this.currentResourceTask;
                }

@@ -466,6 +466,25 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         }).thenSucceed();
     }
 
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_hay_food", timeoutTicks = 900)
+    public void makesBreadFromHayWhenHungryAndResumes(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        test.setBlock(6, 1, 5, Blocks.CRAFTING_TABLE);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.HAY_BLOCK, 1));
+        nilo.getHungerManager().setFoodLevel(12);
+        nilo.getHungerManager().setSaturationLevel(0.0F);
+        var target = test.absolutePos(new BlockPos(10, 1, 5));
+        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar missão com feno");
+        test.succeedWhen(() -> {
+            test.assertTrue(bag.countItem(Items.HAY_BLOCK) == 0 && nilo.getHungerManager().getFoodLevel() > 12,
+                    "Transformou o feno em pão e comeu: " + nilo.engineStatus());
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE, "Retomou a rota");
+        });
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_progressive_diamond_gear", timeoutTicks = 700)
     public void craftsDiamondPickaxeAndChestplateProgressivelyBefore37(GameTestHelper test) {
         floor(test, 13, 13);
