@@ -38,6 +38,7 @@ final class EngineTask implements CompanionTask {
     private ServerPlayer currentPermissions;
     private final AutonomousGather autonomous;
     private final boolean previousDiggingDown;
+    private final boolean previousBreakFromAbove;
     private static final int ACTIVE_TICK_LIMIT = 72000;
     private boolean started;
     private boolean finished;
@@ -72,7 +73,11 @@ final class EngineTask implements CompanionTask {
         this.controller.setManageChunks(false);
         var diggingDown = this.controller.getBaritoneSettings().allowDiggingDown;
         this.previousDiggingDown = diggingDown.get();
-        if (autonomous()) diggingDown.set(false);
+        this.previousBreakFromAbove = this.controller.getBaritoneSettings().breakFromAbove.get();
+        if (autonomous()) {
+            diggingDown.set(false);
+            this.controller.getBaritoneSettings().breakFromAbove.set(true);
+        }
         this.controller.setOwner(owner);
         this.controller.setShouldDefendFromHostiles(nilo.defend);
         this.rootTask = factory.apply(this.controller);
@@ -117,6 +122,11 @@ final class EngineTask implements CompanionTask {
 
     private boolean canEngineBreak(BlockPos pos) {
         if (currentPermissions == null || !(nilo.level() instanceof ServerLevel level)) return false;
+        if (autonomous() && pos.getY() == nilo.getBlockY() - 1) {
+            var box = nilo.getBoundingBox();
+            if (box.maxX > pos.getX() && box.minX < pos.getX() + 1
+                    && box.maxZ > pos.getZ() && box.minZ < pos.getZ() + 1) return false;
+        }
         if (!TreeFelling.allowed(level, currentPermissions)
                 || !level.isLoaded(pos)
                 || !level.getWorldBorder().isWithinBounds(pos)
@@ -416,7 +426,10 @@ final class EngineTask implements CompanionTask {
             controller.setFurnaceAccessGuard(null);
             controller.setContainerAccessGuard(null);
             currentPermissions = null;
-            if (autonomous()) controller.getBaritoneSettings().allowDiggingDown.set(previousDiggingDown);
+            if (autonomous()) {
+                controller.getBaritoneSettings().allowDiggingDown.set(previousDiggingDown);
+                controller.getBaritoneSettings().breakFromAbove.set(previousBreakFromAbove);
+            }
             if (nilo.isUsingItem()) nilo.stopUsingItem();
             copyEngineToBag();
             nilo.showAxe(ItemStack.EMPTY);

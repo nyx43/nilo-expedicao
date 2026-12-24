@@ -11,6 +11,7 @@ import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.construction.DestroyBlockTask;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import com.player2.playerengine.util.helpers.LookHelper;
+import com.player2.playerengine.tasks.movement.GetWithinRangeOfBlockTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.util.ItemTarget;
@@ -261,6 +262,7 @@ public class MineAndCollectTask extends ResourceTask {
       @Override
       protected Task onTick() {
          var reach = LookHelper.getReach(this.controller, this.target, Direction.UP);
+         if (reach.isEmpty()) reach = LookHelper.getReach(this.controller, this.target);
          if (reach.isEmpty() || !WorldHelper.canBreak(this.controller, this.target)) {
             return null;
          }
@@ -329,6 +331,16 @@ public class MineAndCollectTask extends ResourceTask {
             return closestDrop.getB().map(Object.class::cast);
          }
 
+         // A nearby drop that completes the order takes priority over breaking another block.
+         // Count only items already collected plus this actual, reachable stack.
+         if (closestDrop.getB().isPresent()) {
+            ItemEntity drop = closestDrop.getB().get();
+            if (drop.isAlive() && drop.distanceToSqr(pos) <= 36 && Arrays.stream(this.targets).anyMatch(target ->
+                  target.matches(drop.getItem().getItem())
+                  && mod.getItemStorage().getItemCount(target) + drop.getItem().getCount() >= target.getTargetCount())) {
+               return Optional.of(drop);
+            }
+         }
          if (this.miningPos == null && !mod.getBaritoneSettings().allowDiggingDown.get()) {
             BlockPos underfoot = mod.getPlayer().blockPosition().below();
             if (this.isValid(mod, underfoot)) {
@@ -450,10 +462,19 @@ public class MineAndCollectTask extends ResourceTask {
             }
          }
 
+         // Let pathfinding clear a doorway, never the floor. Recheck the standing space on arrival.
+         for (Direction direction : LATERAL_DIRECTIONS) {
+            BlockPos feet = target.relative(direction).above();
+            if (isSafeStandingPosition(mod, feet, true)) return Optional.of(feet);
+         }
          return Optional.empty();
       }
 
       private static boolean isSafeStandingPosition(PlayerEngineController mod, BlockPos feet) {
+         return isSafeStandingPosition(mod, feet, false);
+      }
+
+      private static boolean isSafeStandingPosition(PlayerEngineController mod, BlockPos feet, boolean allowClearing) {
          BlockPos support = feet.below();
          BlockPos head = feet.above();
          if (!isLoaded(mod, support) || !isLoaded(mod, feet) || !isLoaded(mod, head)) {
@@ -466,8 +487,11 @@ public class MineAndCollectTask extends ResourceTask {
             || !supportState.isFaceSturdy(world, support, Direction.UP)) {
             return false;
          }
-         if (!isClearStandingSpace(mod, feet) || !isClearStandingSpace(mod, head)) {
-            return false;
+         for (BlockPos pos : List.of(feet, head)) {
+            if (isClearStandingSpace(mod, pos)) continue;
+            var state = world.getBlockState(pos);
+            if (!allowClearing || state.hasBlockEntity() || isLiquidOrHazard(state)
+                  || state.getBlock() instanceof FallingBlock || !WorldHelper.canBreak(mod, pos)) return false;
          }
 
          for (Direction direction : LATERAL_DIRECTIONS) {
@@ -547,6 +571,7 @@ public class MineAndCollectTask extends ResourceTask {
             if (obj instanceof ItemEntity) {
                this.activeDestroyTask = null;
                this.miningPos = null;
+               this.lateralFeet = null;
                return this.pickupTask;
             } else {
                throw new UnsupportedOperationException(
@@ -574,14 +599,21 @@ public class MineAndCollectTask extends ResourceTask {
 
          this.activeDestroyTask = null;
 
-         if (this.lateralFeet == null || !isSafeStandingPosition(mod, this.lateralFeet)) {
+         if (this.lateralFeet == null || !isSafeStandingPosition(mod, this.lateralFeet, true)) {
             this.lateralFeet = findSafeLateralStandingPosition(mod, newPos).orElse(null);
          }
          if (this.lateralFeet == null || !this.lateralFeet.closerThan(feet, 2)) {
             this.rejectTarget(mod, newPos, "No safe lateral support for");
             return null;
          }
-         if (feet.equals(this.lateralFeet) && mod.getPlayer().onGround()) {
+         if (!isSafeStandingPosition(mod, this.lateralFeet)) {
+            this.setDebugState("Clearing path to lateral support");
+            return new GetWithinRangeOfBlockTask(this.lateralFeet, 0);
+         }
+         var box = mod.getPlayer().getBoundingBox();
+         if (feet.equals(this.lateralFeet) && mod.getPlayer().onGround()
+               && (box.maxX <= newPos.getX() || box.minX >= newPos.getX() + 1
+                   || box.maxZ <= newPos.getZ() || box.minZ >= newPos.getZ() + 1)) {
             return new LateralBreak(newPos);
          }
          this.setDebugState("Moving to safe lateral support");

@@ -207,7 +207,7 @@ public final class BuilderProcess extends BaritoneProcessHelper implements IBuil
                int x = center.x + dx;
                int y = center.y + dy;
                int z = center.z + dz;
-               if (dy != -1 || x != pathStart.x || z != pathStart.z) {
+               if (dy != -1 || (dx != 0 || dz != 0) && (x != pathStart.x || z != pathStart.z)) {
                   BlockState desired = bcc.getSchematic(x, y, z, bcc.bsi.get0(x, y, z));
                   if (desired != null) {
                      BlockState curr = bcc.bsi.get0(x, y, z);

@@ -113,7 +113,8 @@ public class ToolSet {
             double speed = calculateSpeedVsBlock(itemStack, blockState);
             boolean silkTouch = this.hasSilkTouch(itemStack);
             if (economy && pickaxeBlock) {
-               int tier = toolTierRank(itemStack);
+               // Economia ligada: trata madeira e pedra no mesmo piso (usa pedra sobre madeira, mas poupa ferro/diamante).
+               int tier = Math.max(1, toolTierRank(itemStack));
                boolean isPickaxe = itemStack.getItem() instanceof PickaxeItem;
                double econScore = speed + enchantmentTieBonus(itemStack, isOre, preferSilkTouch);
                boolean better;
@@ -124,7 +125,7 @@ public class ToolSet {
                } else if (correctDrop && isPickaxe != (((IInventoryProvider)this.player).getLivingInventory().getItem(best).getItem() instanceof PickaxeItem)) {
                   better = isPickaxe;
                } else if (correctDrop && isPickaxe && tier != bestTier) {
-                  // Economia ligada: prefere o menor tier capaz de render o drop (guarda ferro/diamante).
+                  // Economia ligada: prefere pedra (tier 1) sobre ferro/diamante onde pedra já rende o drop.
                   better = tier < bestTier;
                } else if (econScore != bestScore) {
                   better = econScore > bestScore;

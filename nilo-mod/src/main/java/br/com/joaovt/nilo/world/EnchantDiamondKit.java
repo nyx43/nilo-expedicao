@@ -5,11 +5,13 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.construction.PlaceBlockNearbyTask;
 import com.player2.playerengine.tasks.movement.GetWithinRangeOfBlockTask;
 import com.player2.playerengine.util.ItemTarget;
+import java.util.Comparator;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.tags.EnchantmentTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -31,6 +33,9 @@ final class EnchantDiamondKit extends Task {
     private long seed;
     private BlockPos table;
     private Task collectExperience;
+    private ExperienceOrb orb;
+    private int orbDeadline;
+    private int nextOrbSearch;
     private Task collectLapis;
     private int targetXpLevel = 3;
     private int targetLapis = 1;
@@ -138,11 +143,18 @@ final class EnchantDiamondKit extends Task {
             collectLapis = null;
         }
 
-        // Conclua a busca de XP e lápis antes de retornar ao raio da mesa.
         if (collectExperience != null) return collectExperience;
         if (collectLapis != null) return collectLapis;
+
+        // Recolher XP próximo antes de pedir mais carvão ao scanner de toda a coluna.
         if (level < targetXpLevel) {
-            collectExperience = TaskCatalogue.getItemTask(Items.COAL, storage.getItemCount(Items.COAL) + 8);
+            Task pickup = approachExperience();
+            if (pickup != null) return pickup;
+        } else {
+            orb = null;
+        }
+        if (level < targetXpLevel) {
+            collectExperience = TaskCatalogue.getItemTask(Items.COAL, storage.getItemCount(Items.COAL) + 1);
             return collectExperience;
         }
         if (lapis < targetLapis) {
@@ -201,8 +213,25 @@ final class EnchantDiamondKit extends Task {
             return collectLapis;
         }
         targetXpLevel = Math.max(targetXpLevel, nextXpGoal);
-        collectExperience = TaskCatalogue.getItemTask(Items.COAL, storage.getItemCount(Items.COAL) + 8);
+        collectExperience = TaskCatalogue.getItemTask(Items.COAL, storage.getItemCount(Items.COAL) + 1);
         return collectExperience;
+    }
+
+    private Task approachExperience() {
+        if (orb != null && (!orb.isAlive() || orb.level() != nilo.level())) orb = null;
+        if (orb != null && nilo.tickCount >= orbDeadline) {
+            orb = null;
+            nextOrbSearch = nilo.tickCount + 100;
+        }
+        if (orb == null && nilo.tickCount >= nextOrbSearch) {
+            orb = nilo.level().getEntitiesOfClass(ExperienceOrb.class, nilo.getBoundingBox().inflate(6, 3, 6),
+                            candidate -> candidate.isAlive() && candidate.getValue() > 0)
+                    .stream().max(Comparator.comparingInt(ExperienceOrb::getValue)
+                            .thenComparingDouble(candidate -> -nilo.distanceToSqr(candidate))).orElse(null);
+            orbDeadline = nilo.tickCount + 120;
+        }
+        // Só pickupExperience credita XP. O orbe pode mudar de posição ou ser recolhido por outro jogador.
+        return orb == null ? null : new GetWithinRangeOfBlockTask(orb.blockPosition(), 0);
     }
 
     private boolean hasAdjacentDiamondOre(net.minecraft.world.level.Level world) {

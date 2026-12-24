@@ -146,7 +146,10 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
                             + " note=" + nilo.orders.note
                             + " status=" + nilo.engineStatus());
             test.assertTrue(BlockPos.betweenClosedStream(16, 1, 3, 16, 1, 7)
-                    .anyMatch(p -> test.getBlockState(p).isAir()), "Minerou minério de lápis real");
+                    .anyMatch(p -> test.getBlockState(p).isAir()),
+                    "Minerou minério de lápis real: pos=" + nilo.blockPosition().toShortString()
+                            + " lapis=" + bag.countItem(Items.LAPIS_LAZULI)
+                            + " xp=" + currentXp + " status=" + nilo.engineStatus());
             test.assertTrue(BlockPos.betweenClosedStream(15, 1, 3, 15, 2, 7)
                     .anyMatch(p -> test.getBlockState(p).isAir()), "Minerou minério de carvão real");
             test.assertTrue(EnchantDiamondKit.completed(nilo) == 9,
@@ -159,6 +162,7 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
                             + " status=" + nilo.engineStatus());
             test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
                     "Status COMPLETE: " + nilo.orders.note);
+            test.assertTrue(nilo.blockPosition().distSqr(absTable) <= 9, "Voltou à mesa para encantar");
             test.assertTrue(peakXp[0] > 15 && currentXp < peakXp[0],
                     "XP real ganho e consumido: peak=" + peakXp[0] + " final=" + currentXp);
         });
@@ -296,13 +300,16 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         inv.main.set(0, new ItemStack(Items.STONE_PICKAXE));
         inv.main.set(1, new ItemStack(Items.IRON_PICKAXE));
         inv.main.set(2, enchantedIron);
+        inv.main.set(3, new ItemStack(Items.WOODEN_PICKAXE));
         var extra = ((com.player2.playerengine.automaton.Baritone) IBaritone.KEY.get(nilo)).getExtraBaritoneSettings();
         var tools = new ToolSet(nilo);
 
-        // Economia ligada: usa pedra em STONE e IRON_ORE, reserva ferro/encantada para DIAMOND_ORE.
+        // Economia ligada: prefere pedra sobre madeira e guarda ferro/encantada para minérios que exigem ferro.
         extra.setPickaxeEconomy(true);
         test.assertTrue(tools.getBestSlotInInventory(Blocks.STONE, false, false) == 0,
-                "Economia ligada usa pedra em pedra");
+                "Economia ligada usa pedra em pedra (não madeira nem ferro)");
+        test.assertTrue(tools.getBestSlotInInventory(Blocks.COAL_ORE, false, false) == 0,
+                "Economia ligada usa pedra em carvão (não madeira nem ferro)");
         test.assertTrue(tools.getBestSlotInInventory(Blocks.IRON_ORE, false, false) == 0,
                 "Economia ligada usa pedra em minério de ferro");
         test.assertTrue(tools.getBestSlotInInventory(Blocks.DIAMOND_ORE, false, false) == 2,
@@ -506,6 +513,119 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
             test.assertTrue(command(owner, "motor historico") == 1, "Comando /nilo motor historico");
             test.assertTrue(command(owner, "motor rota ligar") == 1, "Comando /nilo motor rota ligar");
             test.assertTrue(command(owner, "motor rota desligar") == 1, "Comando /nilo motor rota desligar");
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_underfoot_coal_walled", timeoutTicks = 700)
+    public void minesUnderfootCoalInsideWalledTunnelWithoutStalling(GameTestHelper test) {
+        for (int x = 0; x < 13; x++) {
+            for (int z = 0; z < 13; z++) {
+                test.setBlock(x, 0, z, Blocks.COBBLESTONE);
+                for (int y = 1; y <= 5; y++) test.setBlock(x, y, z, Blocks.AIR);
+            }
+        }
+        // Bloco de pedra murado com um nicho 1x1x2 sobre um piso de carvão (e tocha no pé).
+        for (int x = 2; x <= 9; x++) {
+            for (int z = 2; z <= 9; z++) {
+                test.setBlock(x, 1, z, Blocks.STONE);
+                for (int y = 2; y <= 4; y++) test.setBlock(x, y, z, Blocks.STONE);
+            }
+        }
+        test.setBlock(5, 1, 5, Blocks.COAL_ORE);
+        test.setBlock(6, 1, 5, Blocks.COAL_ORE);
+        test.setBlock(5, 1, 6, Blocks.COAL_ORE);
+        test.setBlock(6, 1, 6, Blocks.COAL_ORE);
+        test.setBlock(5, 2, 5, Blocks.TORCH);
+        test.setBlock(5, 3, 5, Blocks.AIR);
+
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 2, 5);
+        nilo.enginePickaxeEconomy = true;
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.WOODEN_PICKAXE));
+        bag.setItem(1, new ItemStack(Items.STONE_PICKAXE));
+        bag.setItem(2, new ItemStack(Items.IRON_PICKAXE));
+
+        test.assertTrue(command(owner, "motor autonomo pegar coal 3") == 1,
+                "Iniciar coleta autônoma de carvão sob os pés em túnel murado");
+        var first = test.absolutePos(new BlockPos(5, 1, 5));
+        boolean[] checked = {false};
+        test.succeedWhen(() -> {
+            if (!checked[0] && test.getBlockState(new BlockPos(5, 1, 5)).isAir()) {
+                var box = nilo.getBoundingBox();
+                var support = nilo.blockPosition().below();
+                test.assertTrue(nilo.onGround() && support.distManhattan(first) == 1
+                                && test.getLevel().getBlockState(support).isFaceSturdy(test.getLevel(), support, net.minecraft.core.Direction.UP)
+                                && (box.maxX <= first.getX() || box.minX >= first.getX() + 1
+                                    || box.maxZ <= first.getZ() || box.minZ >= first.getZ() + 1),
+                        "Quebrou o carvão já sobre apoio lateral");
+                checked[0] = true;
+            }
+            test.assertTrue(checked[0], "Extrair o carvão inicial");
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE
+                            && bag.countItem(Items.COAL) >= 3,
+                    "Coletou 3 carvões abaixo dos pés sem travar: coal=" + bag.countItem(Items.COAL)
+                            + " note=" + nilo.orders.note + " pos=" + nilo.blockPosition().toShortString()
+                            + " status=" + nilo.engineStatus());
+            int woodDamage = nilo.getLivingInventory().main.stream()
+                    .filter(s -> s.is(Items.WOODEN_PICKAXE)).mapToInt(ItemStack::getDamageValue).sum();
+            int ironDamage = nilo.getLivingInventory().main.stream()
+                    .filter(s -> s.is(Items.IRON_PICKAXE)).mapToInt(ItemStack::getDamageValue).sum();
+            int stoneDamage = nilo.getLivingInventory().main.stream()
+                    .filter(s -> s.is(Items.STONE_PICKAXE)).mapToInt(ItemStack::getDamageValue).sum();
+            test.assertTrue(stoneDamage > 0 && woodDamage == 0 && ironDamage == 0,
+                    "Economia usou picareta de pedra (não madeira nem ferro): stone=" + stoneDamage
+                            + " wood=" + woodDamage + " iron=" + ironDamage);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_deep_staircase_diamond", timeoutTicks = 1200)
+    public void descendsThroughSolidStoneToDeepDiamondOreWithDiggingDownDisabled(GameTestHelper test) {
+        for (int x = 0; x < 14; x++) {
+            for (int z = 0; z < 13; z++) {
+                test.setBlock(x, 0, z, Blocks.COBBLESTONE);
+                for (int y = 1; y <= 14; y++) test.setBlock(x, y, z, Blocks.AIR);
+            }
+        }
+        // Maciço sólido de rocha, carvão e ardosia com diamante diretamente abaixo do Nilo (dy = -8).
+        for (int x = 1; x <= 12; x++) {
+            for (int z = 1; z <= 11; z++) {
+                for (int y = 1; y <= 9; y++) {
+                    var block = y <= 3 ? Blocks.DEEPSLATE : (y == 8 ? Blocks.COAL_ORE : Blocks.STONE);
+                    test.setBlock(x, y, z, block);
+                }
+            }
+        }
+        test.setBlock(6, 2, 5, Blocks.DEEPSLATE_DIAMOND_ORE);
+        test.setBlock(7, 2, 5, Blocks.DEEPSLATE_DIAMOND_ORE);
+
+        var owner = player(test);
+        var nilo = companion(test, owner, 6, 10, 5);
+        nilo.enginePickaxeEconomy = true;
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.WOODEN_PICKAXE));
+        bag.setItem(1, new ItemStack(Items.STONE_PICKAXE));
+        bag.setItem(2, new ItemStack(Items.STONE_PICKAXE));
+        bag.setItem(3, new ItemStack(Items.IRON_PICKAXE));
+
+        test.assertTrue(command(owner, "motor autonomo pegar diamond 1") == 1,
+                "Iniciar descida em escada até diamante profundo com allowDiggingDown=false");
+        int[] steps = {0};
+        var last = new BlockPos[]{nilo.blockPosition()};
+        test.succeedWhen(() -> {
+            var feet = nilo.blockPosition();
+            if (nilo.onGround() && feet.getY() < last[0].getY()) {
+                if (last[0].getY() - feet.getY() == 1 && last[0].distManhattan(feet) > 1) steps[0]++;
+                last[0] = feet;
+            }
+            test.assertTrue(steps[0] >= 4, "Descer em degraus laterais reais " + steps[0]);
+            test.assertTrue(test.getBlockState(new BlockPos(6, 2, 5)).isAir()
+                    || test.getBlockState(new BlockPos(7, 2, 5)).isAir(), "Extrair do veio profundo");
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE
+                            && bag.countItem(Items.DIAMOND) >= 1,
+                    "Desceu em escada através de rocha sólida e coletou diamante profundo: diamonds="
+                            + bag.countItem(Items.DIAMOND) + " note=" + nilo.orders.note
+                            + " pos=" + nilo.blockPosition().toShortString() + " status=" + nilo.engineStatus());
         });
     }
 

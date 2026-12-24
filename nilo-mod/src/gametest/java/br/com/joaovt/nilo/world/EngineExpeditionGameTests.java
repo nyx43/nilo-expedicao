@@ -63,8 +63,12 @@ public final class EngineExpeditionGameTests implements FabricGameTest {
         }
         test.assertTrue(nilo.runAutonomous(owner, new AutonomousGather(Items.RAW_IRON, 1)), "Iniciar coleta");
         test.succeedWhen(() -> {
-            test.assertTrue(nilo.backpack().countItem(Items.RAW_IRON) == 1, "Recolher ferro");
-            test.assertBlockPresent(Blocks.IRON_ORE, isolated);
+            test.assertTrue(nilo.backpack().countItem(Items.RAW_IRON) == 1,
+                    "Recolher ferro: " + nilo.engineStatus() + " iso=" + test.getBlockState(isolated));
+            test.assertTrue(test.getBlockState(isolated).is(Blocks.IRON_ORE),
+                    "Isolado quebrado! status=" + nilo.engineStatus() + " pos=" + nilo.blockPosition().toShortString()
+                            + " veinAir=" + BlockPos.betweenClosedStream(8, 1, 4, 8, 2, 6)
+                            .filter(pos -> test.getBlockState(pos).isAir()).count());
             test.assertTrue(BlockPos.betweenClosedStream(8, 1, 4, 8, 2, 6)
                     .anyMatch(pos -> test.getBlockState(pos).isAir()), "Extrair do veio maior");
         });
