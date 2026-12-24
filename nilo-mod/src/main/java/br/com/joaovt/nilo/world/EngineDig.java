@@ -85,8 +85,7 @@ final class EngineDig extends Task {
         var state = level.getBlockState(pos);
         return !state.isAir() && !state.hasBlockEntity() && !(state.getBlock() instanceof GameMasterBlock)
                 && state.getDestroySpeed(level, pos) >= 0
-                && (!incidental || nilo.getMainHandItem().isCorrectToolForDrops(state) || !state.requiresCorrectToolForDrops())
-                && nilo.breakHooks.allowed(level, owner, pos, state);
+                && (!incidental || nilo.getMainHandItem().isCorrectToolForDrops(state) || !state.requiresCorrectToolForDrops());
     }
 
     WorkNote result() {
@@ -107,7 +106,7 @@ final class EngineDig extends Task {
         behaviour.avoidBlockPlacing(pos -> true);
         previousBreakGuard = nilo.getInteractionManager().getBreakGuard();
         Predicate<BlockPos> prev = previousBreakGuard;
-        nilo.getInteractionManager().setBreakGuard(pos -> (prev == null || prev.test(pos)) && canBreak(pos));
+        nilo.getInteractionManager().setBreakGuard(pos -> canBreak(pos) && prev.test(pos));
         running = true;
         controller.getBaritone().getBuilderProcess().clearArea(min, max);
     }
