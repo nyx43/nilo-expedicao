@@ -1,6 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "playerengine",
+  "provides": ["playerengine_nilo"],
   "version": "${version}",
   "name": "PlayerEngine",
   "description": "Server-side autonomous player capabilities engine (LGPL-3.0 fork)",

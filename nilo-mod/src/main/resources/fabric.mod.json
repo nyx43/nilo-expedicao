@@ -17,6 +17,6 @@
     "java": ">=21",
     "fabric-api": ">=${fabric_api_version}",
     "architectury": ">=13.0.8",
-    "playerengine": "*"
+    "playerengine_nilo": "*"
   }
 }
