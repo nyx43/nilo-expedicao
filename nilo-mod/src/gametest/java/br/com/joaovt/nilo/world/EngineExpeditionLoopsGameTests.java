@@ -245,9 +245,14 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         test.assertTrue(nilo.backpack().isEmpty(), "Começar com mochila totalmente vazia");
         test.assertTrue(command(owner, "motor tochas ligar") == 1, "Ativar modo tochas");
         var target = test.absolutePos(new BlockPos(16, 1, 5));
-        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar travessia do trecho escuro");
+        var sequence = test.startSequence();
+        sequence.thenWaitUntil(() -> test.assertTrue(
+                test.getLevel().getMaxLocalRawBrightness(test.absolutePos(new BlockPos(14, 1, 5))) < 8,
+                "A luz do trecho precisa estabilizar"));
+        sequence.thenExecute(() -> test.assertTrue(command(owner, "motor ir " + coords(target)) == 1,
+                "Iniciar travessia do trecho escuro"));
 
-        test.succeedWhen(() -> {
+        sequence.thenWaitUntil(() -> {
             test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
                     "Retomar e concluir tarefa principal: " + nilo.orders.note + " status=" + nilo.engineStatus());
             int placed = 0;
@@ -259,8 +264,11 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
                     }
                 }
             }
-            test.assertTrue(placed >= 1, "Tocha fabricada e colocada no trecho escuro: " + placed);
-        });
+            test.assertTrue(placed >= 1, "Tocha fabricada e colocada no trecho escuro: " + placed
+                    + ", reserva=" + nilo.backpack().countItem(Items.TORCH)
+                    + ", carvão=" + nilo.backpack().countItem(Items.COAL)
+                    + ", histórico=" + nilo.engineHistory());
+        }).thenSucceed();
     }
 
     @GameTest(template = "nilo_tests:grove", batch = "nilo_torches_preserve_fuel", timeoutTicks = 200)
