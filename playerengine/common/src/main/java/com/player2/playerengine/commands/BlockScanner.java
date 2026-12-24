@@ -5,7 +5,7 @@ import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.eventbus.EventBus;
 import com.player2.playerengine.eventbus.Subscription;
 import com.player2.playerengine.eventbus.events.BlockPlaceEvent;
-import com.player2.playerengine.multiversion.blockpos.BlockPosVer;
+import com.player2.playerengine.automaton.utils.accessor.ServerChunkManagerAccessor;
 import com.player2.playerengine.trackers.blacklisting.WorldLocateBlacklist;
 import com.player2.playerengine.util.Dimension;
 import com.player2.playerengine.util.helpers.BaritoneHelper;
@@ -24,16 +24,14 @@ import java.util.Queue;
 import java.util.Map.Entry;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Vec3i;
 import net.minecraft.world.level.ChunkPos;
-import net.minecraft.world.level.Level;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.phys.Vec3;
 
 public class BlockScanner {
-   private static final boolean LOG = false;
    private static final int RESCAN_TICK_DELAY = 80;
    private static final int CACHED_POSITIONS_PER_BLOCK = 40;
    private final PlayerEngineController mod;
@@ -45,7 +43,7 @@ public class BlockScanner {
    private final WorldLocateBlacklist blacklist = new WorldLocateBlacklist();
    private HashMap<Block, HashSet<BlockPos>> cachedScannedBlocks = new HashMap<>();
    private Dimension scanDimension = Dimension.OVERWORLD;
-   private Level scanWorld = null;
+   private ServerLevel scanWorld = null;
    private final Object scanLock = new Object();
    private volatile boolean scanning = false;
    private volatile boolean forceStop = false;
@@ -60,9 +58,9 @@ public class BlockScanner {
    public void dispose() {
       this.disposed = true;
       this.forceStop = true;
-      this.snapshotReady = false;
       EventBus.unsubscribe(this.blockPlaceSub);
       synchronized (this.scanLock) {
+         this.snapshotReady = false;
          this.trackedBlocks.clear();
          this.scannedBlocks.clear();
          this.cachedScannedBlocks.clear();
@@ -75,25 +73,29 @@ public class BlockScanner {
          Debug.logInternal("INVALID SET: " + block + " " + pos);
       } else {
          if (this.trackedBlocks.containsKey(block)) {
-            this.trackedBlocks.get(block).add(pos);
+            this.trackedBlocks.get(block).add(pos.immutable());
          } else {
             HashSet<BlockPos> set = new HashSet<>();
-            set.add(pos);
+            set.add(pos.immutable());
             this.trackedBlocks.put(block, set);
          }
       }
    }
 
    public void requestBlockUnreachable(BlockPos pos, int allowedFailures) {
-      this.blacklist.blackListItem(this.mod, pos, allowedFailures);
+      synchronized (this.blacklist) {
+         this.blacklist.blackListItem(this.mod, pos.immutable(), allowedFailures);
+      }
    }
 
    public void requestBlockUnreachable(BlockPos pos) {
-      this.blacklist.blackListItem(this.mod, pos, 4);
+      this.requestBlockUnreachable(pos, 4);
    }
 
    public boolean isUnreachable(BlockPos pos) {
-      return this.blacklist.unreachable(pos);
+      synchronized (this.blacklist) {
+         return this.blacklist.unreachable(pos);
+      }
    }
 
    public List<BlockPos> getKnownLocationsIncludeUnreachable(Block... blocks) {
@@ -101,7 +103,9 @@ public class BlockScanner {
 
       for (Block block : blocks) {
          if (this.trackedBlocks.containsKey(block)) {
-            locations.addAll(this.trackedBlocks.get(block));
+            for (BlockPos pos : this.trackedBlocks.get(block)) {
+               if (this.matchesLoadedBlock(pos, block)) locations.add(pos);
+            }
          }
       }
 
@@ -115,8 +119,11 @@ public class BlockScanner {
    }
 
    public Optional<BlockPos> getNearestWithinRange(Vec3 pos, double range, Block... blocks) {
-      Optional<BlockPos> nearest = this.getNearestBlock(pos, blocks);
-      return !nearest.isEmpty() && !nearest.get().closerThan(new Vec3i((int)pos.x, (int)pos.y, (int)pos.z), range) ? Optional.empty() : nearest;
+      if (range <= 0.0) return Optional.empty();
+      double rangeSquared = range * range;
+      return this.getKnownLocations(blocks).stream()
+         .filter(candidate -> candidate.distToCenterSqr(pos) < rangeSquared)
+         .min(Comparator.comparingDouble(candidate -> candidate.distToCenterSqr(pos)));
    }
 
    public Optional<BlockPos> getNearestWithinRange(BlockPos pos, double range, Block... blocks) {
@@ -131,7 +138,7 @@ public class BlockScanner {
       for (Block block : blocks) {
          if (this.trackedBlocks.containsKey(block)) {
             for (BlockPos pos : this.trackedBlocks.get(block)) {
-               if (isValidTest.test(pos) && this.mod.getWorld().getBlockState(pos).getBlock().equals(block) && !this.isUnreachable(pos)) {
+               if (this.matchesLoadedBlock(pos, block) && !this.isUnreachable(pos) && isValidTest.test(pos)) {
                   return true;
                }
             }
@@ -182,7 +189,7 @@ public class BlockScanner {
          return Optional.empty();
       } else {
          for (BlockPos p : this.trackedBlocks.get(block)) {
-            if (this.mod.getWorld().getBlockState(p).getBlock().equals(block) && isValidTest.test(p) && !this.isUnreachable(p)) {
+            if (this.matchesLoadedBlock(p, block) && !this.isUnreachable(p) && isValidTest.test(p)) {
                double dist = BaritoneHelper.calculateGenericHeuristic(fromPos, WorldHelper.toVec3d(p));
                if (dist < nearest) {
                   nearest = dist;
@@ -200,8 +207,7 @@ public class BlockScanner {
    }
 
    public boolean anyFoundWithinDistance(Vec3 pos, double distance, Block... blocks) {
-      Optional<BlockPos> blockPos = this.getNearestBlock(blocks);
-      return blockPos.<Boolean>map(value -> value.closerThan(new Vec3i((int)pos.x, (int)pos.y, (int)pos.z), distance)).orElse(false);
+      return this.getNearestWithinRange(pos, distance, blocks).isPresent();
    }
 
    public double distanceToClosest(Block... blocks) {
@@ -209,51 +215,50 @@ public class BlockScanner {
    }
 
    public double distanceToClosest(Vec3 pos, Block... blocks) {
-      Optional<BlockPos> blockPos = this.getNearestBlock(blocks);
-      return blockPos.<Double>map(value -> Math.sqrt(BlockPosVer.getSquaredDistance(value, pos))).orElse(Double.POSITIVE_INFINITY);
+      return Math.sqrt(this.getKnownLocations(blocks).stream()
+         .mapToDouble(candidate -> candidate.distToCenterSqr(pos))
+         .min().orElse(Double.POSITIVE_INFINITY));
+   }
+
+   private boolean matchesLoadedBlock(BlockPos pos, Block block) {
+      BlockState state = this.loadedBlockState(pos);
+      return state != null && state.is(block);
+   }
+
+   private BlockState loadedBlockState(BlockPos pos) {
+      ServerLevel world = this.mod.getWorld();
+      if (world == null || world.isOutsideBuildHeight(pos)) return null;
+      var source = world.getChunkSource();
+      int chunkX = pos.getX() >> 4;
+      int chunkZ = pos.getZ() >> 4;
+      LevelChunk chunk = world.getServer().isSameThread() ? source.getChunkNow(chunkX, chunkZ)
+         : ((ServerChunkManagerAccessor) source).automatone$getChunkNow(chunkX, chunkZ);
+      return chunk == null ? null : chunk.getBlockState(pos);
    }
 
    public boolean isBlockAtPosition(BlockPos pos, Block... blocks) {
-      if (this.isUnreachable(pos)) {
-         return false;
-      } else if (!this.mod.getChunkTracker().isChunkLoaded(pos)) {
-         return false;
-      } else {
-         Level world = this.mod.getWorld();
-         if (world == null) {
-            return false;
-         } else {
-            try {
-               for (Block block : blocks) {
-                  if (world.isEmptyBlock(pos) && WorldHelper.isAir(block)) {
-                     return true;
-                  }
-
-                  BlockState state = world.getBlockState(pos);
-                  if (state.getBlock() == block) {
-                     return true;
-                  }
-               }
-
-               return false;
-            } catch (NullPointerException var9) {
-               return false;
-            }
-         }
+      if (this.isUnreachable(pos)) return false;
+      BlockState state = this.loadedBlockState(pos);
+      if (state == null) return false;
+      for (Block block : blocks) {
+         if (state.is(block) || (state.isAir() && WorldHelper.isAir(block))) return true;
       }
+      return false;
    }
 
    public void reset() {
       this.forceStop = true;
-      this.snapshotReady = false;
       synchronized (this.scanLock) {
+         this.snapshotReady = false;
          this.trackedBlocks.clear();
          this.scannedBlocks.clear();
          this.cachedScannedBlocks.clear();
          this.scannedChunks.clear();
       }
       this.rescanTimer.forceElapse();
-      this.blacklist.clear();
+      synchronized (this.blacklist) {
+         this.blacklist.clear();
+      }
    }
 
    private void publishSnapshot() {
@@ -265,44 +270,43 @@ public class BlockScanner {
                nextCache.put(entry.getKey(), (HashSet<BlockPos>)entry.getValue().clone());
             }
          }
+         this.snapshotReady = false;
       }
       this.cachedScannedBlocks = nextCache;
-      this.snapshotReady = false;
    }
 
    public void tick() {
       if (!this.disposed && this.mod.getWorld() != null && this.mod.getPlayer() != null) {
+         ServerLevel world = this.mod.getWorld();
+         Dimension dimension = WorldHelper.getCurrentDimension(this.mod);
+         if (world != this.scanWorld || dimension != this.scanDimension) {
+            this.reset();
+            this.scanWorld = world;
+            this.scanDimension = dimension;
+         }
          if (this.snapshotReady) {
             this.publishSnapshot();
          }
          this.scanCloseBlocks();
          if (this.rescanTimer.elapsed() && !this.scanning) {
-            if (this.scanDimension == WorldHelper.getCurrentDimension(this.mod) && this.mod.getWorld() == this.scanWorld) {
-               this.publishSnapshot();
-
-               this.scanning = true;
-               this.forceStop = false;
-               Thread thread = new Thread(() -> {
-                  try {
-                     if (!this.disposed) {
-                        this.rescan(Integer.MAX_VALUE, 6);
-                     }
-                  } catch (Exception var5) {
-                     if (!this.disposed && !this.forceStop) {
-                        var5.printStackTrace();
-                     }
-                  } finally {
-                     this.rescanTimer.reset();
-                     this.scanning = false;
-                  }
-               });
-               thread.setDaemon(true);
-               thread.start();
-            } else {
-               this.reset();
-               this.scanWorld = this.mod.getWorld();
-               this.scanDimension = WorldHelper.getCurrentDimension(this.mod);
-            }
+            this.publishSnapshot();
+            ChunkPos playerChunk = this.mod.getPlayer().chunkPosition();
+            Vec3 playerPos = this.mod.getPlayer().position();
+            long gameTime = world.getGameTime();
+            this.scanning = true;
+            this.forceStop = false;
+            this.rescanTimer.reset();
+            Thread thread = new Thread(() -> {
+               try {
+                  this.rescan(world, playerChunk, playerPos, gameTime, 6);
+               } catch (Exception failure) {
+                  if (!this.disposed && !this.forceStop) failure.printStackTrace();
+               } finally {
+                  this.scanning = false;
+               }
+            }, "PlayerEngine block scan");
+            thread.setDaemon(true);
+            thread.start();
          }
       }
    }
@@ -319,14 +323,13 @@ public class BlockScanner {
 
       HashMap<Block, HashSet<BlockPos>> map = new HashMap<>();
       BlockPos pos = this.mod.getPlayer().blockPosition();
-      Level world = this.mod.getPlayer().level();
 
       for (int x = pos.getX() - 8; x <= pos.getX() + 8; x++) {
          for (int y = pos.getY() - 8; y < pos.getY() + 8; y++) {
             for (int z = pos.getZ() - 8; z <= pos.getZ() + 8; z++) {
                BlockPos p = new BlockPos(x, y, z);
-               BlockState state = world.getBlockState(p);
-               if (!world.getBlockState(p).isAir()) {
+               BlockState state = this.loadedBlockState(p);
+               if (state != null && !state.isAir()) {
                   Block block = state.getBlock();
                   if (map.containsKey(block)) {
                      map.get(block).add(p);
@@ -350,32 +353,32 @@ public class BlockScanner {
       }
    }
 
-   private void rescan(int maxCount, int cutOffRadius) {
-      long ms = System.currentTimeMillis();
-      ChunkPos playerChunkPos = this.mod.getPlayer().chunkPosition();
-      Vec3 playerPos = this.mod.getPlayer().position();
-      HashSet<ChunkPos> visited = new HashSet<>();
+   private void rescan(ServerLevel world, ChunkPos playerChunkPos, Vec3 playerPos, long gameTime, int cutOffRadius) {
+      ServerChunkManagerAccessor chunks = (ServerChunkManagerAccessor) world.getChunkSource();
       HashSet<ChunkPos> queued = new HashSet<>();
       Queue<BlockScanner.Node> queue = new ArrayDeque<>();
       queue.add(new BlockScanner.Node(playerChunkPos, 0));
       queued.add(playerChunkPos);
       boolean publishedPriority = false;
 
-      while (!queue.isEmpty() && visited.size() < maxCount && !this.forceStop && !this.disposed) {
+      while (!queue.isEmpty() && !this.forceStop && !this.disposed) {
          BlockScanner.Node node = queue.poll();
          if (!publishedPriority && node.distance > 2) {
+            synchronized (this.scanLock) {
+               if (this.forceStop || this.disposed) return;
+               this.snapshotReady = true;
+            }
             publishedPriority = true;
-            this.snapshotReady = true;
          }
-         if (node.distance <= cutOffRadius && !visited.contains(node.pos) && this.mod.getWorld().getChunkSource().hasChunk(node.pos.x, node.pos.z)) {
-            visited.add(node.pos);
+         LevelChunk chunk = chunks.automatone$getChunkNow(node.pos.x, node.pos.z);
+         if (chunk != null) {
             boolean isPriorityChunk = this.getChunkDist(node.pos, playerChunkPos) <= 2;
             Long lastScan;
             synchronized (this.scanLock) {
                lastScan = this.scannedChunks.get(node.pos);
             }
-            if (isPriorityChunk || lastScan == null || this.mod.getWorld().getGameTime() - lastScan >= 80L) {
-               this.scanChunk(node.pos, playerChunkPos);
+            if (isPriorityChunk || lastScan == null || gameTime - lastScan >= RESCAN_TICK_DELAY) {
+               this.scanChunk(chunk, isPriorityChunk, gameTime);
             }
             ChunkPos[] neighbors = new ChunkPos[]{
                new ChunkPos(node.pos.x + 1, node.pos.z),
@@ -391,28 +394,21 @@ public class BlockScanner {
          }
       }
 
-      if (this.disposed) {
-         return;
-      }
-      if (this.forceStop) {
-         this.reset();
-         this.forceStop = false;
-      } else {
-         synchronized (this.scanLock) {
-            Iterator<ChunkPos> iterator = this.scannedChunks.keySet().iterator();
+      synchronized (this.scanLock) {
+         if (this.disposed || this.forceStop) return;
+         Iterator<ChunkPos> iterator = this.scannedChunks.keySet().iterator();
 
-            while (iterator.hasNext()) {
-               ChunkPos pos = iterator.next();
-               int distance = this.getChunkDist(pos, playerChunkPos);
-               if (distance > cutOffRadius) {
-                  iterator.remove();
-               }
+         while (iterator.hasNext()) {
+            ChunkPos pos = iterator.next();
+            int distance = this.getChunkDist(pos, playerChunkPos);
+            if (distance > cutOffRadius) {
+               iterator.remove();
             }
+         }
 
-            for (HashSet<BlockPos> set : this.scannedBlocks.values()) {
-               if (set != null && set.size() >= 40) {
-                  this.getFirstFewPositions(set, playerPos);
-               }
+         for (HashSet<BlockPos> set : this.scannedBlocks.values()) {
+            if (set != null && set.size() >= CACHED_POSITIONS_PER_BLOCK) {
+               this.getFirstFewPositions(set, playerPos);
             }
          }
          this.snapshotReady = true;
@@ -430,39 +426,30 @@ public class BlockScanner {
 
       for (BlockPos pos : set) {
          queue.add(pos);
-         if (queue.size() > 40) {
+         if (queue.size() > CACHED_POSITIONS_PER_BLOCK) {
             queue.poll();
          }
       }
 
       set.clear();
 
-      for (int i = 0; i < 40 && !queue.isEmpty(); i++) {
+      for (int i = 0; i < CACHED_POSITIONS_PER_BLOCK && !queue.isEmpty(); i++) {
          set.add(queue.poll());
       }
    }
 
-   private void scanChunk(ChunkPos chunkPos, ChunkPos playerChunkPos) {
-      if (this.forceStop || this.disposed) {
-         return;
-      }
-      Level world = this.mod.getWorld();
-      if (world == null) {
-         return;
-      }
-      LevelChunk chunk = world.getChunk(chunkPos.x, chunkPos.z);
-      long gameTime = world.getGameTime();
-      boolean isPriorityChunk = this.getChunkDist(chunkPos, playerChunkPos) <= 2;
+   private void scanChunk(LevelChunk chunk, boolean isPriorityChunk, long gameTime) {
+      ChunkPos chunkPos = chunk.getPos();
       HashMap<Block, HashSet<BlockPos>> local = new HashMap<>();
 
       for (int x = chunkPos.getMinBlockX(); x <= chunkPos.getMaxBlockX(); x++) {
-         for (int y = world.getMinBuildHeight(); y < world.getMaxBuildHeight(); y++) {
+         for (int y = chunk.getMinBuildHeight(); y < chunk.getMaxBuildHeight(); y++) {
             for (int z = chunkPos.getMinBlockZ(); z <= chunkPos.getMaxBlockZ(); z++) {
                if (this.forceStop || this.disposed) {
                   return;
                }
                BlockPos p = new BlockPos(x, y, z);
-               if (!this.isUnreachable(p) && !world.isOutsideBuildHeight(p)) {
+               if (!this.isUnreachable(p)) {
                   BlockState state = chunk.getBlockState(p);
                   if (!state.isAir()) {
                      local.computeIfAbsent(state.getBlock(), ignored -> new HashSet<>()).add(p);

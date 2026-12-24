@@ -520,6 +520,39 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
         });
     }
 
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_scanner_query", timeoutTicks = 120)
+    public void scannerUsesRequestedOriginAndIgnoresRemovedBlocks(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var nearNilo = new BlockPos(4, 1, 5);
+        var nearQuery = new BlockPos(11, 1, 5);
+        test.setBlock(nearNilo, Blocks.LAPIS_BLOCK);
+        test.setBlock(nearQuery, Blocks.LAPIS_BLOCK);
+        var origin = Vec3.atCenterOf(test.absolutePos(nearQuery));
+        PlayerEngineController[] controller = new PlayerEngineController[1];
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> {
+            controller[0] = mod;
+            return new IdleLifecycleTask();
+        }), "Iniciar leitura do scanner do motor");
+        test.runAfterDelay(3, () -> {
+            var scanner = controller[0].getBlockScanner();
+            scanner.addBlock(Blocks.LAPIS_BLOCK, test.absolutePos(nearNilo));
+            scanner.addBlock(Blocks.LAPIS_BLOCK, test.absolutePos(nearQuery));
+            test.assertTrue(scanner.anyFoundWithinDistance(origin, 1.0, Blocks.LAPIS_BLOCK),
+                    "Buscar dentro do raio a partir da posição informada");
+            test.assertTrue(scanner.distanceToClosest(origin, Blocks.LAPIS_BLOCK) == 0.0,
+                    "Medir a distância até o bloco junto à origem");
+            test.setBlock(nearQuery, Blocks.AIR);
+            test.assertFalse(scanner.getKnownLocationsIncludeUnreachable(Blocks.LAPIS_BLOCK)
+                    .contains(test.absolutePos(nearQuery)), "Descartar bloco removido mesmo com registro em cache");
+            test.assertFalse(scanner.anyFoundWithinDistance(origin, 1.0, Blocks.LAPIS_BLOCK),
+                    "Refazer a consulta após a remoção");
+            nilo.cancelOrder(owner);
+            test.succeed();
+        });
+    }
+
     private static int countEventBusSubscribers() {
         try {
             Field topicsField = EventBus.class.getDeclaredField("topics");
