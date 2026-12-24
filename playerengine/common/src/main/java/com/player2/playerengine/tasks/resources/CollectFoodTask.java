@@ -54,7 +54,12 @@ public class CollectFoodTask extends Task {
    private final double unitsNeeded;
    private final TimerGame checkNewOptionsTimer = new TimerGame(10.0);
    private Task currentResourceTask = null;
-   private Task smeltTask = null;
+   // Three normal furnace cycles without a load or withdrawal, counting only active cooking ticks.
+   private static final int COOKING_IDLE_LIMIT = 600;
+   private SmeltInFurnaceTask smeltTask;
+   private int idleCookingTicks;
+   private int lastTransfers;
+   private boolean cookingStalled;
 
    public CollectFoodTask(double unitsNeeded) {
       this.unitsNeeded = unitsNeeded;
@@ -68,14 +73,22 @@ public class CollectFoodTask extends Task {
          Items.HAY_BLOCK, Items.SWEET_BERRIES, Items.CARROT, Items.POTATO,
          Items.BEEF, Items.PORKCHOP, Items.MUTTON, Items.CHICKEN, Items.RABBIT, Items.COD, Items.SALMON
       );
-      this.smeltTask = null;
    }
 
    @Override
    protected Task onTick() {
       blackListChickenJockeys(this.controller);
       blacklistPillagerHayBales(this.controller);
-      if (this.smeltTask != null && this.smeltTask.isActive() && !this.smeltTask.isFinished() && !this.smeltTask.stopped()) {
+      if (this.isCooking()) {
+         if (this.lastTransfers != this.smeltTask.batchTransfers()) {
+            this.lastTransfers = this.smeltTask.batchTransfers();
+            this.idleCookingTicks = 0;
+         } else if (++this.idleCookingTicks >= COOKING_IDLE_LIMIT) {
+            this.cookingStalled = true;
+            this.smeltTask = null;
+            this.setDebugState("No progress cooking food in furnace.");
+            return null;
+         }
          this.setDebugState("Cooking food in furnace");
          return this.smeltTask;
       }
@@ -87,7 +100,9 @@ public class CollectFoodTask extends Task {
          int totalRaw = countCookableRawFood(this.controller);
          if (enoughPotential || totalRaw >= 3 || noMoreNearbyAnimals) {
             this.setDebugState("Cooking food in furnace");
-            this.smeltTask = new SmeltInFurnaceTask(toSmelt);
+            this.smeltTask = SmeltInFurnaceTask.cookingBatch(toSmelt);
+            this.idleCookingTicks = 0;
+            this.lastTransfers = 0;
             return this.smeltTask;
          }
       }
@@ -175,17 +190,22 @@ public class CollectFoodTask extends Task {
 
    @Override
    protected void onStop(Task interruptTask) {
-      this.smeltTask = null;
+      // Task.interrupt also invokes onStop. Keep the original target count and furnace on resume.
       this.controller.getBehaviour().pop();
    }
 
    public boolean isCooking() {
-      return this.smeltTask != null && this.smeltTask.isActive() && !this.smeltTask.isFinished() && !this.smeltTask.stopped();
+      return this.smeltTask != null && !this.smeltTask.stopped()
+         && (this.smeltTask.controller == null || !this.smeltTask.isFinished());
+   }
+
+   public boolean cookingStalled() {
+      return this.cookingStalled;
    }
 
    @Override
    public boolean isFinished() {
-      return calculateReadyFoodScore(this.controller) >= this.unitsNeeded && !hasCookableRawFood(this.controller);
+      return !this.isCooking() && calculateReadyFoodScore(this.controller) >= this.unitsNeeded && !hasCookableRawFood(this.controller);
    }
 
    @Override

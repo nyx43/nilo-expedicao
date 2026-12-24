@@ -3,7 +3,9 @@ package br.com.joaovt.nilo.world;
 import static br.com.joaovt.nilo.WoodcutGameTests.command;
 
 import br.com.joaovt.nilo.fabric.NiloMod;
+import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.TaskCatalogue;
+import com.player2.playerengine.chains.WorldSurvivalChain;
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.utils.ToolSet;
 import com.player2.playerengine.tasks.container.CraftInTableTask;
@@ -419,6 +421,49 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
             test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
                     "Retomou e concluiu a rota após cozinhar: " + nilo.orders.note);
         });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_food_interrupt", timeoutTicks = 1400)
+    public void withdrawsCookedFoodAfterSurvivalInterruptsLoadedFurnace(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var pos = new BlockPos(6, 1, 5);
+        test.setBlock(pos, Blocks.FURNACE);
+        var furnace = (net.minecraft.world.Container) test.getBlockEntity(pos);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.BEEF, 3));
+        bag.setItem(1, new ItemStack(Items.COAL, 2));
+        nilo.getHungerManager().setFoodLevel(12);
+        nilo.getHungerManager().setSaturationLevel(0.0F);
+        var target = test.absolutePos(new BlockPos(10, 1, 5));
+        var engine = new PlayerEngineController[1];
+        var fire = new BlockPos[1];
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, controller -> {
+            engine[0] = controller;
+            return new GetToBlockTask(target);
+        }), "Iniciar missão");
+
+        test.startSequence().thenWaitUntil(() -> {
+            test.assertTrue(furnace.getItem(0).is(Items.BEEF) && furnace.getItem(0).getCount() == 3
+                    && bag.countItem(Items.BEEF) == 0, "Esperar carregar o lote inteiro na fornalha");
+        }).thenExecute(() -> {
+            fire[0] = nilo.blockPosition();
+            test.getLevel().setBlockAndUpdate(fire[0], Blocks.FIRE.defaultBlockState());
+            nilo.setRemainingFireTicks(40);
+        }).thenWaitUntil(() -> {
+            test.assertTrue(engine[0].getTaskRunner().getCurrentTaskChain() instanceof WorldSurvivalChain,
+                    "A emergência deve interromper a cozinha: " + nilo.engineStatus());
+        }).thenExecute(() -> {
+            test.getLevel().setBlockAndUpdate(fire[0], Blocks.AIR.defaultBlockState());
+            nilo.clearFire();
+        }).thenWaitUntil(() -> {
+            test.assertTrue(furnace.getItem(0).isEmpty() && furnace.getItem(2).isEmpty()
+                            && bag.countItem(Items.BEEF) == 0 && bag.countItem(Items.COOKED_BEEF) >= 1,
+                    "Retirar a carne cozida do lote interrompido: " + nilo.engineStatus());
+            test.assertTrue(nilo.getHungerManager().getFoodLevel() > 12,
+                    "Comeu da carne assada");
+        }).thenSucceed();
     }
 
     @GameTest(template = "nilo_tests:grove", batch = "nilo_progressive_diamond_gear", timeoutTicks = 700)

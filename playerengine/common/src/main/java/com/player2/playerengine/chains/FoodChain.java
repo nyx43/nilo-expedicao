@@ -170,6 +170,12 @@ public class FoodChain extends SingleTaskChain {
 
                int readyFoodScore = CollectFoodTask.calculateReadyFoodScore(this.controller);
                boolean rawFoodPresent = CollectFoodTask.hasCookableRawFood(this.controller);
+               if (this.missionSurvival && this.mainTask instanceof CollectFoodTask food && food.cookingStalled()) {
+                  this.setTask(null);
+                  this.foodSearchStart = null;
+                  this.nextFoodSearch = this.controller.getEntity().tickCount + 600;
+                  this.foodExhausted = true;
+               }
                boolean cookingBatch = this.mainTask instanceof CollectFoodTask collectTask && collectTask.isCooking();
                boolean searchingFood = this.missionSurvival && (cookingBatch || this.searchMissionFood(foodScore, readyFoodScore, rawFoodPresent));
                int currentHunger = this.controller.getBaritone().getEntityContext().hungerManager().getFoodLevel();

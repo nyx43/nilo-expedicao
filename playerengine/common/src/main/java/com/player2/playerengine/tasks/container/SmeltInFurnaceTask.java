@@ -32,6 +32,19 @@ public class SmeltInFurnaceTask extends ResourceTask {
    private final SmeltTarget[] targets;
    private BlockPos furnacePos = null;
    private Task fetchingSupply;
+   private boolean cooking;
+   private boolean batchLoaded;
+   private int batchTransfers;
+
+   public static SmeltInFurnaceTask cookingBatch(SmeltTarget recipe) {
+      var task = new SmeltInFurnaceTask(recipe);
+      task.cooking = true;
+      return task;
+   }
+
+   public int batchTransfers() {
+      return this.batchTransfers;
+   }
 
    public SmeltInFurnaceTask(SmeltTarget... targets) {
       super(extractItemTargets(targets));
@@ -54,7 +67,7 @@ public class SmeltInFurnaceTask extends ResourceTask {
 
    @Override
    protected boolean shouldAvoidPickingUp(PlayerEngineController controller) {
-      return false;
+      return this.cooking && this.batchLoaded;
    }
 
    @Override
@@ -211,6 +224,11 @@ public class SmeltInFurnaceTask extends ResourceTask {
       }
 
       if (this.furnacePos == null || !compatibleFurnace(controller, this.furnacePos, currentTarget)) {
+         if (this.cooking && this.batchLoaded) {
+            // A missing or locked workstation does not turn a loaded batch into a new shopping list.
+            this.setDebugState("Waiting for access to the loaded furnace.");
+            return null;
+         }
          Optional<BlockPos> nearestFurnace = nearbyFurnace(controller, currentTarget);
          if (nearestFurnace.isEmpty()) {
             SmeltTarget recipe = currentTarget;
@@ -299,12 +317,13 @@ public class SmeltInFurnaceTask extends ResourceTask {
 
       if (!controller.canAccessFurnace(this.furnacePos)) {
          this.setDebugState("Furnace access denied. Resetting.");
-         this.furnacePos = null;
+         if (!this.batchLoaded) this.furnacePos = null;
          return null;
       }
 
       if (!(controller.getWorld().getBlockEntity(this.furnacePos) instanceof AbstractFurnaceBlockEntity furnace)) {
          Debug.logWarning("Block at furnace position is not a furnace BE. Resetting.");
+         if (this.batchLoaded) return null;
          this.furnacePos = null;
          return new TimeoutWanderTask(1.0F);
       }
@@ -316,6 +335,7 @@ public class SmeltInFurnaceTask extends ResourceTask {
          this.setDebugState("Taking smelted items.");
          ItemStack remainder = outputStack.copy();
          playerInv.insertStack(remainder);
+         if (remainder.getCount() < outputStack.getCount()) this.batchTransfers++;
          furnace.setItem(2, remainder);
          furnace.setChanged();
          if (!remainder.isEmpty()) {
@@ -403,6 +423,8 @@ public class SmeltInFurnaceTask extends ResourceTask {
                }
 
                furnace.setChanged();
+               this.batchLoaded = this.cooking;
+               this.batchTransfers++;
             }
          }
       }
