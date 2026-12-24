@@ -38,19 +38,18 @@ final class NiloAmbientSpawns {
                 player.isAlive() && !player.isSpectator() && player.distanceToSqr(nilo) < 128.0 * 128.0).isEmpty();
         if (survivalPlayerNearby) return;
 
-        int nearbyMonsters = level.getEntitiesOfClass(Mob.class,
-                new AABB(nilo.blockPosition()).inflate(96.0),
-                mob -> mob.isAlive() && mob instanceof Enemy).size();
-        if (nearbyMonsters >= LOCAL_CAP) return;
-
         spawnNear(level, nilo, ATTEMPTS_PER_SECOND);
     }
 
     static int spawnNear(ServerLevel level, NiloEntity nilo, int attempts) {
+        int nearbyMonsters = level.getEntitiesOfClass(Mob.class,
+                new AABB(nilo.blockPosition()).inflate(96.0),
+                mob -> mob.isAlive() && mob instanceof Enemy).size();
+        int spawnLimit = Math.min(2, LOCAL_CAP - nearbyMonsters);
         int spawned = 0;
         var random = level.random;
         BlockPos origin = nilo.blockPosition();
-        for (int i = 0; i < attempts; i++) {
+        for (int i = 0; i < attempts && spawned < spawnLimit; i++) {
             double angle = random.nextDouble() * Math.PI * 2.0;
             double dist = MIN_DIST + random.nextDouble() * (MAX_DIST - MIN_DIST);
             int x = origin.getX() + (int) Math.round(Math.cos(angle) * dist);
@@ -84,9 +83,13 @@ final class NiloAmbientSpawns {
             mob.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, random.nextFloat() * 360.0F, 0.0F);
             if (!mob.checkSpawnRules(level, MobSpawnType.NATURAL) || !mob.checkSpawnObstruction(level)) continue;
             mob.finalizeSpawn(level, level.getCurrentDifficultyAt(pos), MobSpawnType.NATURAL, null);
-            level.addFreshEntityWithPassengers(mob);
-            spawned++;
-            if (spawned >= 2) break;
+            var hostiles = mob.getSelfAndPassengers().filter(entity -> entity instanceof Enemy).toList();
+            if (hostiles.isEmpty() || hostiles.size() > spawnLimit - spawned) continue;
+            if (level.tryAddFreshEntityWithPassengers(mob)) {
+                for (var hostile : hostiles) {
+                    if (level.getEntity(hostile.getUUID()) == hostile) spawned++;
+                }
+            }
         }
         return spawned;
     }

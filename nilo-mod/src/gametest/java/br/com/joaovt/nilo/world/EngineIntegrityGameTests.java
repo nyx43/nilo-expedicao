@@ -27,13 +27,16 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.core.Direction;
@@ -639,6 +642,41 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
         nilo.cancelOrder(owner);
         test.assertFalse(interaction.tryBreakBlock(absOre), "Cancelar remove a autorização do motor");
         test.assertBlockPresent(Blocks.IRON_ORE, ore);
+        test.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_spawn_cap", timeoutTicks = 120)
+    public void ambientSpawnerFillsOnlyTheRemainingMonsterSlot(GameTestHelper test) {
+        floor(test);
+        var nilo = companion(test, player(test));
+        var level = test.getLevel();
+        var area = new AABB(nilo.blockPosition()).inflate(96);
+        var before = level.getEntities(nilo, area, entity -> entity instanceof Enemy && entity.isAlive());
+        try {
+            for (int i = before.size(); i < 27; i++) {
+                var zombie = EntityType.ZOMBIE.create(level);
+                zombie.setNoAi(true);
+                zombie.moveTo(nilo.getX(), nilo.getY(), nilo.getZ());
+                test.assertTrue(level.addFreshEntity(zombie), "Completar população até 27 monstros");
+            }
+            long previousTime = level.getDayTime();
+            try {
+                level.setDayTime(18000L);
+                level.updateSkyBrightness();
+                int spawned = NiloAmbientSpawns.spawnNear(level, nilo, 2000);
+                var after = level.getEntities(nilo, area, entity -> entity instanceof Enemy && entity.isAlive());
+                test.assertTrue(spawned == 1 && after.size() == 28,
+                        "Uma vaga restante deve produzir exatamente um monstro: " + spawned + ", total=" + after.size());
+                test.assertTrue(NiloAmbientSpawns.spawnNear(level, nilo, 2000) == 0,
+                        "Sem vaga, nenhuma nova tentativa pode inserir monstros");
+            } finally {
+                level.setDayTime(previousTime);
+                level.updateSkyBrightness();
+            }
+        } finally {
+            level.getEntities(nilo, area, entity -> entity instanceof Enemy && !before.contains(entity))
+                    .forEach(net.minecraft.world.entity.Entity::discard);
+        }
         test.succeed();
     }
 
