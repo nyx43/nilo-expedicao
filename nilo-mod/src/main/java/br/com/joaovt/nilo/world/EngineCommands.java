@@ -142,6 +142,7 @@ final class EngineCommands {
         StoreInContainerTask[] taskRef = new StoreInContainerTask[1];
         if (!nilo.runEngine(owner, actor -> {
                     var task = taskRef[0];
+                    if (actor == null || !HomeBase.supported(actor.serverLevel(), depot)) return WorkNote.DEPOT_MISSING;
                     if (task != null && task.isAccessDenied()) return WorkNote.DENIED;
                     var container = nilo.home.verified(actor, depot);
                     if (container == null) return WorkNote.DEPOT_MISSING;
