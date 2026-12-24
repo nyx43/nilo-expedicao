@@ -387,18 +387,17 @@ public final class NiloEntity extends PathfinderMob
     }
 
     private void sendRouteParticles(ServerLevel level) {
-        if (routeViewers.isEmpty()) return;
-        List<BlockPos> nodes = engineRouteNodes();
+        if (routeViewers.isEmpty() || !(task instanceof EngineTask engine)) return;
+        List<BlockPos> nodes = engine.routeNodes();
         if (nodes.isEmpty()) return;
         var server = level.getServer();
+        BlockPos destination = engine.routeDestination();
         routeViewers.removeIf(uuid -> {
             ServerPlayer viewer = server.getPlayerList().getPlayer(uuid);
             if (viewer == null || !viewer.isAlive()) return true;
             if (viewer.level() != level) return false;
-            int last = nodes.size() - 1;
-            for (int i = 0; i < nodes.size(); i++) {
-                BlockPos p = nodes.get(i);
-                var particle = i == last ? ROUTE_DEST_PARTICLE : ROUTE_STEP_PARTICLE;
+            for (BlockPos p : nodes) {
+                var particle = p.equals(destination) ? ROUTE_DEST_PARTICLE : ROUTE_STEP_PARTICLE;
                 viewer.connection.send(new ClientboundLevelParticlesPacket(
                         particle, false,
                         p.getX() + 0.5, p.getY() + 0.25, p.getZ() + 0.5,

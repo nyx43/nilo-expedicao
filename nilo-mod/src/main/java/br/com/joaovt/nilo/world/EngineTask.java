@@ -246,33 +246,16 @@ final class EngineTask implements CompanionTask {
     }
 
     List<BlockPos> routeNodes() {
-        var pathOpt = controller.getBaritone().getPathingBehavior().getPath();
-        if (pathOpt.isEmpty()) return List.of();
-        List<BetterBlockPos> positions = pathOpt.get().positions();
+        var current = controller.getBaritone().getPathingBehavior().getCurrent();
+        if (current == null) return List.of();
+        var positions = current.getPath().positions();
         if (positions.isEmpty()) return List.of();
-        BlockPos feet = nilo.blockPosition();
-        int start = 0;
-        double bestDist = Double.MAX_VALUE;
-        int scanLimit = Math.min(positions.size(), 32);
-        for (int i = 0; i < scanLimit; i++) {
-            double d = positions.get(i).distSqr(feet);
-            if (d < bestDist) {
-                bestDist = d;
-                start = i;
-            }
-        }
-        List<BlockPos> result = new ArrayList<>();
-        int end = Math.min(positions.size(), start + 28);
-        for (int i = start; i < end; i++) {
-            BetterBlockPos p = positions.get(i);
-            result.add(new BlockPos(p.x, p.y, p.z));
-        }
-        BetterBlockPos dest = pathOpt.get().getDest();
-        BlockPos destPos = new BlockPos(dest.x, dest.y, dest.z);
-        if (result.isEmpty() || !result.getLast().equals(destPos)) {
-            result.add(destPos);
-        }
-        return result;
+        int start = Math.clamp(current.getPosition(), 0, positions.size() - 1);
+        return List.copyOf(positions.subList(start, Math.min(positions.size(), start + 28)));
+    }
+
+    BlockPos routeDestination() {
+        return controller.getBaritone().getPathingBehavior().getPath().map(IPath::getDest).orElse(null);
     }
 
     List<String> nextSteps() {
