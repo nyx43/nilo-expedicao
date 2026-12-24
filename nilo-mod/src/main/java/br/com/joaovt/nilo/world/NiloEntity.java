@@ -435,7 +435,7 @@ public final class NiloEntity extends PathfinderMob
         if (slot == EquipmentSlot.OFFHAND) {
             return engineInventory.offHand.get(0);
         }
-        if (slot.isArmor()) {
+        if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
             return engineInventory.armor.get(slot.getIndex());
         }
         if (slot == EquipmentSlot.MAINHAND && task instanceof EngineTask) {
@@ -456,7 +456,7 @@ public final class NiloEntity extends PathfinderMob
             engineInventory.setChanged();
             return;
         }
-        if (slot.isArmor()) {
+        if (slot.getType() == EquipmentSlot.Type.HUMANOID_ARMOR) {
             engineInventory.armor.set(slot.getIndex(), safe);
             engineInventory.setChanged();
             return;

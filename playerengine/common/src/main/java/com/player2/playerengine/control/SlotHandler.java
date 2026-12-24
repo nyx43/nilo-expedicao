@@ -87,11 +87,13 @@ public class SlotHandler {
    public void forceEquipItemToOffhand(Item toEquip) {
       LivingEntity entity = this.controller.getEntity();
       ItemStack offhand = entity.getItemBySlot(EquipmentSlot.OFFHAND);
+      boolean clearOffhand = toEquip == Items.AIR;
+      if (clearOffhand ? offhand.isEmpty() : offhand.is(toEquip)) return;
 
       LivingEntityInventory inv = ((IInventoryProvider) this.controller.getEntity()).getLivingInventory();
       for (int i = 0; i < inv.main.size(); i++) {
          ItemStack potential = inv.main.get(i);
-         if (!potential.isEmpty() && potential.is(toEquip)) {
+         if (clearOffhand ? potential.isEmpty() : potential.is(toEquip)) {
             inv.main.set(i, offhand);
             entity.setItemSlot(EquipmentSlot.OFFHAND, potential);
 

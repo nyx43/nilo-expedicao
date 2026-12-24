@@ -27,6 +27,7 @@ import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.Container;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
@@ -551,6 +552,40 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
             nilo.cancelOrder(owner);
             test.succeed();
         });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_equipment_slots", timeoutTicks = 120)
+    public void equipmentSlotsPreserveBootsAndClearOffhandOnlyWithSpace(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        nilo.setItemSlot(EquipmentSlot.FEET, new ItemStack(Items.IRON_BOOTS));
+        nilo.setItemSlot(EquipmentSlot.BODY, new ItemStack(Items.LEATHER_HORSE_ARMOR));
+        test.assertTrue(nilo.getItemBySlot(EquipmentSlot.FEET).is(Items.IRON_BOOTS),
+                "O slot corporal não sobrescreve as botas");
+        test.assertTrue(nilo.getItemBySlot(EquipmentSlot.BODY).is(Items.LEATHER_HORSE_ARMOR),
+                "O slot corporal mantém a armadura separada");
+        nilo.setItemSlot(EquipmentSlot.OFFHAND, new ItemStack(Items.SHIELD));
+        var bag = nilo.backpack();
+        for (int i = 0; i < bag.getContainerSize(); i++) bag.setItem(i, new ItemStack(Items.COBBLESTONE));
+        PlayerEngineController[] controller = new PlayerEngineController[1];
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> {
+            controller[0] = mod;
+            return new IdleLifecycleTask();
+        }), "Iniciar motor e sincronizar mochila");
+        var slots = controller[0].getSlotHandler();
+        var inventory = controller[0].getInventory();
+        slots.forceEquipItemToOffhand(Items.AIR);
+        test.assertTrue(nilo.getOffhandItem().is(Items.SHIELD),
+                "Mochila cheia preserva escudo na mão secundária");
+        inventory.setItem(12, ItemStack.EMPTY);
+        slots.forceEquipItemToOffhand(Items.AIR);
+        slots.forceEquipItemToOffhand(Items.AIR);
+        test.assertTrue(nilo.getOffhandItem().isEmpty() && inventory.getItem(12).is(Items.SHIELD),
+                "Guardar o escudo em uma vaga livre exatamente uma vez");
+        nilo.cancelOrder(owner);
+        test.assertTrue(bag.countItem(Items.SHIELD) == 1, "Sincronizar um escudo para a mochila");
+        test.succeed();
     }
 
     private static int countEventBusSubscribers() {
