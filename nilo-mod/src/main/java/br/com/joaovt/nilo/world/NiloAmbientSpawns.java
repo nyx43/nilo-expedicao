@@ -20,6 +20,7 @@ import net.minecraft.world.phys.AABB;
  */
 final class NiloAmbientSpawns {
     private static final int LOCAL_CAP = 28;
+    private static final int COUNT_RADIUS = 96;
     private static final int MIN_DIST = 24;
     private static final int MAX_DIST = 52;
     private static final int ATTEMPTS_PER_SECOND = 6;
@@ -42,13 +43,13 @@ final class NiloAmbientSpawns {
     }
 
     static int spawnNear(ServerLevel level, NiloEntity nilo, int attempts) {
+        BlockPos origin = nilo.blockPosition();
         int nearbyMonsters = level.getEntitiesOfClass(Mob.class,
-                new AABB(nilo.blockPosition()).inflate(96.0),
+                new AABB(origin).inflate(COUNT_RADIUS),
                 mob -> mob.isAlive() && mob instanceof Enemy).size();
         int spawnLimit = Math.min(2, LOCAL_CAP - nearbyMonsters);
         int spawned = 0;
         var random = level.random;
-        BlockPos origin = nilo.blockPosition();
         for (int i = 0; i < attempts && spawned < spawnLimit; i++) {
             double angle = random.nextDouble() * Math.PI * 2.0;
             double dist = MIN_DIST + random.nextDouble() * (MAX_DIST - MIN_DIST);
@@ -63,7 +64,8 @@ final class NiloAmbientSpawns {
             } else {
                 y = origin.getY() + random.nextInt(17) - 8;
             }
-            if (y <= level.getMinBuildHeight() + 1 || y >= level.getMaxBuildHeight() - 2) continue;
+            if (y <= level.getMinBuildHeight() + 1 || y >= level.getMaxBuildHeight() - 2
+                    || Math.abs(y - origin.getY()) > COUNT_RADIUS) continue;
             BlockPos pos = new BlockPos(x, y, z);
             if (!level.isLoaded(pos)) continue;
             if (pos.distToCenterSqr(nilo.getX(), nilo.getY(), nilo.getZ()) < MIN_DIST * MIN_DIST) continue;

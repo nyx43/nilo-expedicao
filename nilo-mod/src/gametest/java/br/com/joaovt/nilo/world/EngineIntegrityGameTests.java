@@ -37,6 +37,7 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
@@ -663,6 +664,8 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
         floor(test);
         var nilo = companion(test, player(test));
         var level = test.getLevel();
+        int surface = level.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, nilo.getBlockX(), nilo.getBlockZ());
+        nilo.setPos(nilo.getX(), surface, nilo.getZ());
         var area = new AABB(nilo.blockPosition()).inflate(96);
         var before = level.getEntities(nilo, area, entity -> entity instanceof Enemy && entity.isAlive());
         try {
