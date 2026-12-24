@@ -1,0 +1,1 @@
+Acrescente casos unitários JUnit 5 breves para o contrato de WoodOrder em Java 21. Cobrir saldo de uma segunda viagem após a primeira ultrapassar 64, terminar com árvore de sete quando só falta um e rejeitar corte posterior, limites de entrada e alturas inválidas. Não remova testes existentes. Não execute nada.

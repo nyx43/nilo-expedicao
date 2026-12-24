@@ -1,0 +1,466 @@
+package br.com.joaovt.nilo.world;
+
+import static br.com.joaovt.nilo.WoodcutGameTests.command;
+
+import br.com.joaovt.nilo.fabric.NiloMod;
+import com.player2.playerengine.TaskCatalogue;
+import com.player2.playerengine.automaton.api.IBaritone;
+import com.player2.playerengine.automaton.utils.ToolSet;
+import com.player2.playerengine.tasks.container.CraftInTableTask;
+import com.player2.playerengine.tasks.container.SmeltInFurnaceTask;
+import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.EnchantmentUtils;
+import com.player2.playerengine.util.ItemTarget;
+import com.player2.playerengine.util.SmeltTarget;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.block.Blocks;
+
+/** Testes de regressão para loops de fornalha, bancada, encantamento, diamantes, tochas e economia de picaretas. */
+public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_loop_furnace_iron", timeoutTicks = 1200)
+    public void leavesFurnaceToMineIronAndReturnsToFinishSmelting(GameTestHelper test) {
+        floor(test, 22, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var furnacePos = new BlockPos(4, 1, 5);
+        test.setBlock(furnacePos, Blocks.FURNACE);
+        var ironPos = new BlockPos(16, 1, 5);
+        test.setBlock(ironPos, Blocks.IRON_ORE);
+        test.setBlock(ironPos.offset(0, 1, 0), Blocks.IRON_ORE);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.STONE_PICKAXE));
+        bag.setItem(1, new ItemStack(Items.COAL, 2));
+
+        var smeltRef = new SmeltInFurnaceTask[1];
+        boolean[] interruptedOnce = {false};
+        boolean[] leftRange = {false};
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod ->
+                smeltRef[0] = new SmeltInFurnaceTask(
+                        new SmeltTarget(new ItemTarget(Items.IRON_INGOT, 2), new ItemTarget(Items.RAW_IRON, 2)))),
+                "Iniciar fundição com minério fora do raio da fornalha");
+
+        var absFurnace = test.absolutePos(furnacePos);
+        test.succeedWhen(() -> {
+            if (nilo.blockPosition().distSqr(absFurnace) > 25) {
+                leftRange[0] = true;
+                if (!interruptedOnce[0] && smeltRef[0] != null) {
+                    interruptedOnce[0] = true;
+                    // Simula interrupção recuperável de cadeia prioritária (ex.: comida/combate/minério).
+                    smeltRef[0].interrupt(null);
+                }
+            }
+            test.assertTrue(leftRange[0], "Sair do alcance da fornalha para coletar ferro");
+            test.assertTrue(bag.countItem(Items.IRON_INGOT) == 2,
+                    "Coletar o ferro e voltar para concluir a fundição: lingotes=" + bag.countItem(Items.IRON_INGOT)
+                            + " status=" + nilo.engineStatus());
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_loop_local_table", timeoutTicks = 900)
+    public void craftInTableUsesNewlyPlacedLocalTableInsteadOfDistantOne(GameTestHelper test) {
+        floor(test, 24, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var distantTable = new BlockPos(21, 1, 5);
+        test.setBlock(distantTable, Blocks.CRAFTING_TABLE);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.OAK_PLANKS, 4));
+        bag.setItem(1, new ItemStack(Items.COBBLESTONE, 3));
+        bag.setItem(2, new ItemStack(Items.STICK, 2));
+
+        var startPos = test.absolutePos(new BlockPos(5, 1, 5));
+        int[] maxXDist = {0};
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                mod -> TaskCatalogue.getItemTask(Items.STONE_PICKAXE, 1)),
+                "Fabricar picareta de pedra com bancada distante");
+
+        test.succeedWhen(() -> {
+            int dx = Math.abs(nilo.blockPosition().getX() - startPos.getX());
+            if (dx > maxXDist[0]) maxXDist[0] = dx;
+            test.assertTrue(bag.countItem(Items.STONE_PICKAXE) == 1,
+                    "Picareta fabricada: " + nilo.engineStatus());
+            int localTables = 0;
+            for (int x = 1; x <= 11; x++) {
+                for (int z = 1; z <= 11; z++) {
+                    if (test.getBlockState(new BlockPos(x, 1, z)).is(Blocks.CRAFTING_TABLE)) localTables++;
+                }
+            }
+            test.assertTrue(localTables == 1, "Colocou exatamente uma bancada local (sem loop): " + localTables);
+            test.assertTrue(maxXDist[0] <= 10, "Não caminhou até a bancada distante: maxDx=" + maxXDist[0]);
+            test.assertBlockPresent(Blocks.CRAFTING_TABLE, distantTable);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_loop_enchant_remote", timeoutTicks = 2400)
+    public void enchantDiamondKitLeavesTableToReplenishLapisAndXpThenEnchantsAllNine(GameTestHelper test) {
+        floor(test, 22, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var tablePos = new BlockPos(6, 1, 5);
+        test.setBlock(tablePos, Blocks.ENCHANTING_TABLE);
+        // Coloca estantes para forçar ofertas que exigem mais que o nível 3 / 1 lápis inicial.
+        test.setBlock(8, 1, 5, Blocks.BOOKSHELF);
+        test.setBlock(8, 1, 4, Blocks.BOOKSHELF);
+        test.setBlock(8, 1, 6, Blocks.BOOKSHELF);
+        // Recursos fora do raio de 3 blocos da mesa de encantamento.
+        for (int z = 3; z <= 7; z++) test.setBlock(15, 1, z, Blocks.LAPIS_ORE);
+        for (int x = 16; x <= 18; x++) {
+            for (int y = 1; y <= 2; y++) {
+                for (int z = 2; z <= 8; z++) test.setBlock(x, y, z, Blocks.COAL_ORE);
+            }
+        }
+        var bag = nilo.backpack();
+        int idx = 0;
+        for (var piece : EnchantDiamondKit.PIECES) bag.setItem(idx++, new ItemStack(piece));
+        bag.setItem(idx, new ItemStack(Items.STONE_PICKAXE));
+        // XP inicial baixo (< nível 3) e 0 lápis forçam sair da mesa; orbe remoto fica em ar livre à frente do veio.
+        test.getLevel().addFreshEntity(new ExperienceOrb(test.getLevel(),
+                nilo.getX(), nilo.getY(), nilo.getZ(), 15));
+        var remoteOrbPos = test.absolutePos(new BlockPos(14, 1, 5));
+        test.getLevel().addFreshEntity(new ExperienceOrb(test.getLevel(),
+                remoteOrbPos.getX() + 0.5, remoteOrbPos.getY() + 0.5, remoteOrbPos.getZ() + 0.5, 280));
+        var absTable = test.absolutePos(tablePos);
+        boolean[] leftTable = {false};
+        int[] peakXp = {15};
+
+        test.assertTrue(nilo.runAutonomous(owner, AutonomousGather.enchantedKit(nilo)),
+                "Iniciar encantamento precisando sair da mesa");
+        test.succeedWhen(() -> {
+            if (nilo.blockPosition().distSqr(absTable) >= 25) leftTable[0] = true;
+            int currentXp = nilo.saveWithoutId(new CompoundTag()).getInt("NiloExperience");
+            if (currentXp > peakXp[0]) peakXp[0] = currentXp;
+            test.assertTrue(leftTable[0],
+                    "Sair de perto da mesa para repor recursos: pos=" + nilo.blockPosition().toShortString()
+                            + " completed=" + EnchantDiamondKit.completed(nilo)
+                            + " note=" + nilo.orders.note
+                            + " status=" + nilo.engineStatus());
+            test.assertTrue(BlockPos.betweenClosedStream(15, 1, 3, 15, 1, 7)
+                    .anyMatch(p -> test.getBlockState(p).isAir()), "Minerou minério de lápis real");
+            test.assertTrue(BlockPos.betweenClosedStream(16, 1, 2, 18, 2, 8)
+                    .anyMatch(p -> test.getBlockState(p).isAir()), "Minerou minério de carvão real");
+            test.assertTrue(EnchantDiamondKit.completed(nilo) == 9,
+                    "Concluir 9/9 encantadas após repor recursos fora da mesa: completed="
+                            + EnchantDiamondKit.completed(nilo)
+                            + " note=" + nilo.orders.note
+                            + " lapis=" + bag.countItem(Items.LAPIS_LAZULI)
+                            + " xp=" + currentXp
+                            + " peakXp=" + peakXp[0]
+                            + " status=" + nilo.engineStatus());
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
+                    "Status COMPLETE: " + nilo.orders.note);
+            test.assertTrue(peakXp[0] > 15 && currentXp < peakXp[0],
+                    "XP real ganho e consumido: peak=" + peakXp[0] + " final=" + currentXp);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_diamond_plan_37", timeoutTicks = 900)
+    public void diamondPlanTotals37AndMinesWholeVeinAcrossKitStages(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        test.assertTrue(EnchantDiamondKit.remainingDiamondsNeeded(nilo, false) == 37,
+                "Plano do zero deve somar 35 (kit) + 2 (mesa) = 37, obtido "
+                        + EnchantDiamondKit.remainingDiamondsNeeded(nilo, false));
+        test.assertTrue(EnchantDiamondKit.remainingDiamondsNeeded(nilo, true) == 35,
+                "Com mesa pronta deve exigir 35");
+
+        // Veio contínuo de 4 diamantes; já temos a mesa e quase todo o kit (faltam picareta=3 e pá=1 => 4).
+        test.setBlock(4, 1, 5, Blocks.ENCHANTING_TABLE);
+        var bag = nilo.backpack();
+        int i = 0;
+        for (var piece : EnchantDiamondKit.PIECES) {
+            if (piece != Items.DIAMOND_PICKAXE && piece != Items.DIAMOND_SHOVEL) {
+                bag.setItem(i++, new ItemStack(piece));
+            }
+        }
+        bag.setItem(i++, new ItemStack(Items.IRON_PICKAXE));
+        bag.setItem(i++, new ItemStack(Items.STICK, 8));
+        bag.setItem(i++, new ItemStack(Items.OAK_PLANKS, 4));
+        for (int z = 4; z <= 7; z++) test.setBlock(8, 1, z, Blocks.DIAMOND_ORE);
+        test.assertTrue(EnchantDiamondKit.remainingDiamondsNeeded(nilo, true) == 4,
+                "Faltam 4 diamantes entre picareta (3) e pá (1)");
+
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new EnchantDiamondKit(nilo)),
+                "Iniciar etapa de mineração contínua do veio");
+        test.succeedWhen(() -> {
+            long mined = BlockPos.betweenClosedStream(8, 1, 4, 8, 1, 7)
+                    .filter(pos -> test.getBlockState(pos).isAir()).count();
+            int got = bag.countItem(Items.DIAMOND)
+                    + (bag.countItem(Items.DIAMOND_PICKAXE) * 3)
+                    + bag.countItem(Items.DIAMOND_SHOVEL);
+            test.assertTrue(mined == 4 && got >= 4,
+                    "Coletou os 4 blocos do mesmo veio atravessando etapas: minerados=" + mined + " diamantes/itens=" + got);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_ore_limits", timeoutTicks = 400)
+    public void engineOreRespectsLimitsAndHandsControlBack(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.IRON_PICKAXE));
+        // Reserva de RAW_IRON em EngineOre é 12; já atingiu o teto.
+        bag.setItem(1, new ItemStack(Items.RAW_IRON, 12));
+        var orePos = new BlockPos(6, 1, 5);
+        test.setBlock(orePos, Blocks.IRON_ORE);
+        test.assertTrue(command(owner, "motor minerio ligar") == 1, "Ativar coleta oportunista");
+        var target = test.absolutePos(new BlockPos(10, 1, 5));
+        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar rota com limite já atingido");
+
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
+                    "Concluiu rota sem desviar além do limite: " + nilo.orders.note);
+            test.assertBlockPresent(Blocks.IRON_ORE, orePos);
+            test.assertTrue(bag.countItem(Items.RAW_IRON) == 12, "Estoque respeitado em 12");
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_torches_empty_bag", timeoutTicks = 2400)
+    public void torchesRestockFromEmptyBackpackAndLightDarkStretch(GameTestHelper test) {
+        darkTunnel(test);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        // Árvore e carvão próximos fora da parte fechada do corredor.
+        oak(test, 2, 3);
+        test.setBlock(2, 1, 7, Blocks.COAL_ORE);
+        test.setBlock(2, 2, 7, Blocks.COAL_ORE);
+        test.assertTrue(nilo.backpack().isEmpty(), "Começar com mochila totalmente vazia");
+        test.assertTrue(command(owner, "motor tochas ligar") == 1, "Ativar modo tochas");
+        var target = test.absolutePos(new BlockPos(16, 1, 5));
+        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar travessia do trecho escuro");
+
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
+                    "Retomar e concluir tarefa principal: " + nilo.orders.note + " status=" + nilo.engineStatus());
+            int placed = 0;
+            for (int x = 6; x <= 17; x++) {
+                for (int y = 1; y <= 3; y++) {
+                    for (int z = 4; z <= 6; z++) {
+                        var state = test.getLevel().getBlockState(test.absolutePos(new BlockPos(x, y, z)));
+                        if (state.is(Blocks.TORCH) || state.is(Blocks.WALL_TORCH)) placed++;
+                    }
+                }
+            }
+            test.assertTrue(placed >= 1, "Tocha fabricada e colocada no trecho escuro: " + placed);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_torches_preserve_fuel", timeoutTicks = 200)
+    public void torchesPreserveSmeltFuelWhenBelowThreshold(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.COAL, 4));
+        bag.setItem(1, new ItemStack(Items.STICK, 4));
+        test.assertTrue(command(owner, "motor tochas ligar") == 1, "Ativar modo tochas");
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new GetToBlockTask(test.absolutePos(new BlockPos(9, 1, 5)))),
+                "Iniciar caminhada com combustível reservado para fundição");
+
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE, "Rota concluída");
+            test.assertTrue(bag.countItem(Items.COAL) == 4,
+                    "Reserva de carvão para fundição preservada: " + bag.countItem(Items.COAL));
+            test.assertTrue(bag.countItem(Items.TORCH) == 0,
+                    "Nenhuma tocha fabricada gastando reserva de fundição: " + bag.countItem(Items.TORCH));
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_pickaxe_economy_modes", timeoutTicks = 120)
+    public void pickaxeEconomyOnSavesIronAndOffUsesBestEnchantedTool(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        var enchantments = test.getLevel().registryAccess().registryOrThrow(Registries.ENCHANTMENT);
+        var enchantedIron = new ItemStack(Items.IRON_PICKAXE);
+        enchantedIron.enchant(enchantments.getHolderOrThrow(Enchantments.EFFICIENCY), 3);
+        enchantedIron.enchant(enchantments.getHolderOrThrow(Enchantments.FORTUNE), 2);
+        test.assertTrue(EnchantmentUtils.getEnchantmentLevel(enchantedIron, Enchantments.FORTUNE) == 2,
+                "EnchantmentUtils deve ler Fortune corretamente");
+        test.assertTrue(EnchantmentUtils.getEnchantmentLevel(enchantedIron, Enchantments.EFFICIENCY) == 3,
+                "EnchantmentUtils deve ler Efficiency corretamente");
+
+        var inv = nilo.getLivingInventory();
+        inv.main.set(0, new ItemStack(Items.STONE_PICKAXE));
+        inv.main.set(1, new ItemStack(Items.IRON_PICKAXE));
+        inv.main.set(2, enchantedIron);
+        var extra = ((com.player2.playerengine.automaton.Baritone) IBaritone.KEY.get(nilo)).getExtraBaritoneSettings();
+        var tools = new ToolSet(nilo);
+
+        // Economia ligada: usa pedra em STONE e IRON_ORE, reserva ferro/encantada para DIAMOND_ORE.
+        extra.setPickaxeEconomy(true);
+        test.assertTrue(tools.getBestSlotInInventory(Blocks.STONE, false, false) == 0,
+                "Economia ligada usa pedra em pedra");
+        test.assertTrue(tools.getBestSlotInInventory(Blocks.IRON_ORE, false, false) == 0,
+                "Economia ligada usa pedra em minério de ferro");
+        test.assertTrue(tools.getBestSlotInInventory(Blocks.DIAMOND_ORE, false, false) == 2,
+                "Economia ligada usa ferro encantada no minério de diamante");
+
+        // Economia desligada: usa melhor ferramenta encantada em todos.
+        extra.setPickaxeEconomy(false);
+        test.assertTrue(tools.getBestSlotInInventory(Blocks.STONE, false, false) == 2,
+                "Economia desligada usa ferramenta encantada mais rápida");
+        test.assertTrue(tools.getBestSlotInInventory(Blocks.IRON_ORE, false, false) == 2,
+                "Economia desligada usa ferramenta com Fortuna em minério de ferro");
+
+        test.assertTrue(command(owner, "motor economia desligar") == 1, "Comando economia desligar");
+        test.assertFalse(nilo.saveWithoutId(new CompoundTag()).getBoolean("NiloEnginePickaxeEconomy"),
+                "Economia desligada persistida em NBT");
+        test.assertTrue(command(owner, "motor economia ligar") == 1, "Comando economia ligar");
+        test.assertTrue(nilo.saveWithoutId(new CompoundTag()).getBoolean("NiloEnginePickaxeEconomy"),
+                "Economia ligada persistida em NBT");
+        test.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_pickaxe_spares_economy_on", timeoutTicks = 600)
+    public void sparePickaxeWorksWithoutDistantTableEconomyOn(GameTestHelper test) {
+        verifySparePickaxe(test, true);
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_pickaxe_spares_economy_off", timeoutTicks = 600)
+    public void sparePickaxeWorksWithoutDistantTableEconomyOff(GameTestHelper test) {
+        verifySparePickaxe(test, false);
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_unreachable_vein", timeoutTicks = 900)
+    public void abandonsUnreachableMultiBlockVeinAndMinesReachableOre(GameTestHelper test) {
+        floor(test, 18, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        nilo.backpack().setItem(0, new ItemStack(Items.IRON_PICKAXE));
+        // Veio maior de 5 diamantes selado por bedrock (mais próximo e maior, porém inalcançável).
+        for (int x = 8; x <= 10; x++) {
+            for (int y = 0; y <= 3; y++) {
+                for (int z = 3; z <= 7; z++) {
+                    test.setBlock(x, y, z, Blocks.BEDROCK);
+                }
+            }
+        }
+        test.setBlock(9, 1, 4, Blocks.DIAMOND_ORE);
+        test.setBlock(9, 1, 5, Blocks.DIAMOND_ORE);
+        test.setBlock(9, 1, 6, Blocks.DIAMOND_ORE);
+        test.setBlock(9, 2, 4, Blocks.DIAMOND_ORE);
+        test.setBlock(9, 2, 5, Blocks.DIAMOND_ORE);
+        // Minério de diamante acessível mais distante.
+        var reachable = new BlockPos(15, 1, 5);
+        test.setBlock(reachable, Blocks.DIAMOND_ORE);
+
+        test.assertTrue(nilo.runAutonomous(owner, new AutonomousGather(Items.DIAMOND, 1)),
+                "Iniciar coleta de diamante com veio selado próximo e bloco acessível distante");
+        test.succeedWhen(() -> {
+            test.assertTrue(nilo.backpack().countItem(Items.DIAMOND) >= 1,
+                    "Abandonar veio inalcançável e minerar o bloco acessível: " + nilo.engineStatus());
+            test.assertBlockPresent(Blocks.AIR, reachable);
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
+                    "Concluir coleta: " + nilo.orders.note);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_ore_below_feet", timeoutTicks = 400)
+    public void engineOreSkipsBelowFeetOreAndCompletesWalk(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        nilo.backpack().setItem(0, new ItemStack(Items.IRON_PICKAXE));
+        var belowOre = new BlockPos(6, 0, 5);
+        test.setBlock(belowOre, Blocks.IRON_ORE);
+        test.assertTrue(command(owner, "motor minerio ligar") == 1, "Ativar coleta oportunista");
+        var target = test.absolutePos(new BlockPos(10, 1, 5));
+        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar caminhada sobre minério no chão");
+
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
+                    "Concluir rota sem loop de EngineDig em dy=-1: " + nilo.orders.note + " status=" + nilo.engineStatus());
+            test.assertBlockPresent(Blocks.IRON_ORE, belowOre);
+            test.assertTrue(nilo.backpack().countItem(Items.RAW_IRON) == 0, "Não tentar quebrar minério abaixo dos pés");
+        });
+    }
+
+    private static void verifySparePickaxe(GameTestHelper test, boolean economy) {
+        floor(test, 24, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        nilo.enginePickaxeEconomy = economy;
+        test.setBlock(21, 1, 5, Blocks.CRAFTING_TABLE);
+        var bag = nilo.backpack();
+        var worn = new ItemStack(Items.STONE_PICKAXE);
+        worn.setDamageValue(worn.getMaxDamage() - 2);
+        bag.setItem(0, worn);
+        bag.setItem(1, new ItemStack(Items.COBBLESTONE, 6));
+        bag.setItem(2, new ItemStack(Items.STICK, 4));
+        bag.setItem(3, new ItemStack(Items.OAK_PLANKS, 4));
+        for (int x = 8; x <= 10; x++) test.setBlock(x, 1, 5, Blocks.IRON_ORE);
+
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                ignored -> TaskCatalogue.getItemTask(Items.RAW_IRON, 6)),
+                "Iniciar coleta longa com picareta gasta (economia=" + economy + ")");
+        test.succeedWhen(() -> {
+            test.assertTrue(bag.countItem(Items.STONE_PICKAXE) >= 2,
+                    "Fabricar reserva sem bancada distante (economia=" + economy + "): " + nilo.engineStatus());
+        });
+    }
+
+    private static void floor(GameTestHelper test, int width, int depth) {
+        for (int x = 0; x < width; x++) {
+            for (int z = 0; z < depth; z++) {
+                test.setBlock(x, 0, z, Blocks.COBBLESTONE);
+                for (int y = 1; y <= 5; y++) test.setBlock(x, y, z, Blocks.AIR);
+            }
+        }
+    }
+
+    private static void oak(GameTestHelper test, int x, int z) {
+        for (int y = 1; y <= 4; y++) test.setBlock(x, y, z, Blocks.OAK_LOG);
+        for (int dx = -1; dx <= 1; dx++) {
+            for (int dz = -1; dz <= 1; dz++) {
+                if (dx != 0 || dz != 0) test.setBlock(x + dx, 4, z + dz, Blocks.OAK_LEAVES);
+            }
+        }
+    }
+
+    private static void darkTunnel(GameTestHelper test) {
+        floor(test, 20, 13);
+        for (int x = 6; x <= 18; x++) {
+            for (int z = 3; z <= 7; z++) {
+                test.setBlock(x, 0, z, Blocks.STONE);
+                test.setBlock(x, 4, z, Blocks.STONE);
+                test.setBlock(x, 5, z, Blocks.STONE);
+                boolean wall = z == 3 || z == 7 || x == 18;
+                for (int y = 1; y <= 3; y++) {
+                    test.setBlock(x, y, z, wall ? Blocks.STONE : Blocks.AIR);
+                }
+            }
+        }
+    }
+
+    @SuppressWarnings("removal")
+    private static ServerPlayer player(GameTestHelper test) {
+        var owner = test.makeMockServerPlayerInLevel();
+        owner.moveTo(test.absolutePos(new BlockPos(3, 1, 5)), 0, 0);
+        return owner;
+    }
+
+    private static NiloEntity companion(GameTestHelper test, ServerPlayer owner, int x, int y, int z) {
+        var nilo = NiloMod.COMPANION.create(test.getLevel());
+        nilo.bind(owner);
+        var pos = test.absolutePos(new BlockPos(x, y, z));
+        nilo.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
+        test.getLevel().addFreshEntity(nilo);
+        return nilo;
+    }
+
+    private static String coords(BlockPos pos) {
+        return pos.getX() + " " + pos.getY() + " " + pos.getZ();
+    }
+}

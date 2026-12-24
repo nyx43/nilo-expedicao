@@ -1,0 +1,3 @@
+Revalidar o commit 2df2ec8 na cópia principal. Reproduzir a parada na savana em um mundo descartável. Adicionar um GameTest que falhe na base, corrigir a navegação por trechos com custo limitado e verificar a ida de mil blocos e o reencontro com o jogador parado. Usar os JARs de produção em gerador normal, sem apito nem teleporte durante a viagem. Preservar o vínculo, o carregamento temporário e a parada em rotas impossíveis.
+
+Após a primeira ida e volta em terreno natural, ampliar a busca de minérios expostos e a entrega dos conjuntos automáticos. Verificar com o jogador, o depósito autorizado e o inventário sem espaço. Repetir a rota inteira em velocidade normal com a versão integrada.

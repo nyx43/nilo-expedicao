@@ -1,0 +1,1 @@
+Implementar e testar a validação do pedido pelo servidor, progresso sincronizado, resultado parcial e prazo proporcional. Conferir o contrato de cancelamento, proteger o kit e a mochila, validar todos os botões e revisar os textos em português e inglês. Revisar os patches dos dois agentes, combinar com a API do servidor e executar a suíte e o cliente em terreno normal.

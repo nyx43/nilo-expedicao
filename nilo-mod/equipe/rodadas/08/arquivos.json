@@ -1,0 +1,19 @@
+{
+  "opencode": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/core/SearchRing.java",
+      "src/test/java/br/com/joaovt/nilo/core/SearchRingTest.java"
+    ],
+    "ler": []
+  },
+  "antigravity": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/fabric/NiloConfig.java",
+      "src/test/java/br/com/joaovt/nilo/fabric/NiloConfigTest.java"
+    ],
+    "ler": [
+      "src/main/java/br/com/joaovt/nilo/world/NiloSkin.java",
+      "src/main/java/br/com/joaovt/nilo/core/WorkSettings.java"
+    ]
+  }
+}

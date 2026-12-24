@@ -1,0 +1,1 @@
+Revisar a configuração e os testes em conjunto. Confirmar compatibilidade com arquivos antigos. Executar JUnit e GameTest antes de integrar. A lógica de entrada no mundo fica para uma etapa posterior.

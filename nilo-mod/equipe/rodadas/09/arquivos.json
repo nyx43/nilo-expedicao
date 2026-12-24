@@ -1,0 +1,20 @@
+{
+  "opencode": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/world/BackpackCrafting.java",
+      "src/main/java/br/com/joaovt/nilo/world/IronArmor.java"
+    ],
+    "ler": [
+      "src/main/java/br/com/joaovt/nilo/world/ToolPlan.java",
+      "src/main/java/br/com/joaovt/nilo/world/ToolRecipe.java",
+      "src/main/java/br/com/joaovt/nilo/world/ActionResult.java"
+    ]
+  },
+  "antigravity": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/world/OreKind.java",
+      "src/main/java/br/com/joaovt/nilo/world/FurnaceRecipe.java"
+    ],
+    "ler": []
+  }
+}

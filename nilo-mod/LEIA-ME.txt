@@ -1,0 +1,79 @@
+NILO 0.4.0   •   FABRIC   •   Minecraft Java 1.21.1
+
+1. Faça backup do mundo. Use Java 21 e Fabric Loader 0.19.3 ou superior.
+2. Copie os arquivos da pasta mods para a pasta mods do perfil. Substitua o
+   Nilo anterior e deixe uma única Fabric API compatível. Instale os mesmos
+   mods também no servidor dedicado, se houver.
+3. Abra um mundo normal. Em instalações novas, a entrada automática já vem
+   ligada. Em perfis antigos, confira autoJoin=true em config/nilo.properties
+   e reabra o mundo. O apito é feito com uma pena, um graveto e cobre em
+   lingote. Ele serve para chamar e recuperar o companheiro.
+
+PRIMEIRO PEDIDO
+
+Abra o painel pelo inventário, pelo apito, pelo Nilo ou com /nilo painel.
+Clique na linha Madeira para escolher outra tarefa ou recurso.
+Digite 2p+9 em Pedidos para solicitar 137 troncos, incluindo o que ele já
+carrega. Use Fila para ajustar próximos pedidos de madeira. Use Configurações
+para trocar a aparência e o destino. Fique a até oito blocos para mover itens.
+Agache e use o apito em seu barril ou baú para autorizar um depósito.
+
+/nilo mostra sugestões. /nilo status indica a localização. Use /nilo cancelar
+para interromper a ação. Para a madeira, /nilo pausar preserva o saldo e
+/nilo continuar retoma o trabalho.
+
+PARA EXPERIMENTAR
+
+/nilo kit ferro completo     Faz armadura e cinco ferramentas, se houver
+                            árvores, pedra, carvão e ferro acessíveis.
+/nilo minerar ferro 12       Procura ferro exposto por perto, sem túneis.
+/nilo bioma minecraft:dark_forest
+                            Procura floresta escura dentro do raio.
+/nilo defesa desligar        Desativa a defesa próxima em modo seguir.
+/nilo aldeia                 Indica um sino próximo, se houver.
+/nilo obra caminho           Prévia para sete lajes de carvalho.
+/nilo obra luzes             Oito cercas de carvalho e quatro tochas.
+/nilo obra horta             24 sementes e 5×5 arado com água no centro.
+/nilo obra confirmar         Autoriza a prévia por até 60 s de jogo.
+/nilo colher                 Colhe e replanta trigo maduro da última horta.
+
+Mineração de blocos expostos até 16 em X/Z e 6 em Y a partir da partida.
+Kits seguem o destino escolhido e precisam caber inteiros num só depósito.
+A fila é exclusiva da madeira. O limite de busca padrão é 1.000 e obstáculos
+podem impedir o trajeto. Use o apito se o Nilo ficar preso. Para impedir
+carga de terreno distante, defina loadWorkChunks=false e reabra o mundo.
+As seis skins enviadas pelo jogador destinam-se ao uso pessoal.
+
+IA EXPERIMENTAL
+Desligada por padrão. Para experimentar /nilo ia com o Helium Low, consulte
+ia/README.md. A ponte opcional usa Python, Landlock em Linux x86_64 e
+a cota da sua CLI Antigravity. Mantenha a pasta ia fora de mods.
+
+MOTOR PLAYERENGINE
+
+/nilo motor kit ferro
+Busca os materiais e fabrica as nove peças do conjunto de ferro no motor.
+
+/nilo motor tochas ligar
+Usa tochas da mochila para iluminar pontos escuros ao redor do caminho.
+
+/nilo motor minerio ligar
+Recolhe carvão, ferro, ouro e diamante expostos perto da rota, quando há
+ferramenta adequada e espaço. O desvio é limitado e a missão é retomada.
+
+/nilo motor escavar <x1> <y1> <z1> <x2> <y2> <z2>
+Escava até 256 blocos entre dois cantos próximos, incluindo os cantos.
+Blocos protegidos são preservados. O painel avisa se restaram blocos.
+Use /nilo cancelar para interromper uma ordem ativa.
+
+Durante uma missão do motor, o Nilo pode procurar comida quando a fome
+está baixa. Se a busca falhar e a situação ficar crítica, a ordem termina
+com o aviso de falta de comida. Forneça comida e repita a ordem.
+
+/nilo motor kit diamante encantar
+Inicia a missão autônoma de fabricar e encantar as nove peças de diamante.
+O Nilo precisa obter mesa de encantamentos, lápis-lazúli e experiência.
+No motor, recolhe XP quando passa perto dos orbes. Na mineração, estima
+o tamanho de veios próximos e pode fabricar uma picareta de reserva com
+os materiais disponíveis. Com /nilo motor tochas ligar, pode fabricar
+tochas a partir de materiais excedentes que estiverem na mochila.

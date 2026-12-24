@@ -1,0 +1,10 @@
+{
+  "opencode": {
+    "editar": [
+      "src/test/java/br/com/joaovt/nilo/fabric/NiloConfigTest.java"
+    ],
+    "ler": [
+      "src/main/java/br/com/joaovt/nilo/fabric/NiloConfig.java"
+    ]
+  }
+}

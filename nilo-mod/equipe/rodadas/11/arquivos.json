@@ -1,0 +1,12 @@
+{
+  "antigravity": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/world/Travel.java"
+    ],
+    "ler": [
+      "src/main/java/br/com/joaovt/nilo/world/NiloEntity.java",
+      "src/main/java/br/com/joaovt/nilo/world/Expedition.java",
+      "src/main/java/br/com/joaovt/nilo/world/WorkChunks.java"
+    ]
+  }
+}

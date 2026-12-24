@@ -1,0 +1,6 @@
+{
+  "required": true,
+  "package": "br.com.joaovt.nilo.mixin",
+  "compatibilityLevel": "JAVA_21",
+  "mixins": ["ExperienceOrbAccess"]
+}

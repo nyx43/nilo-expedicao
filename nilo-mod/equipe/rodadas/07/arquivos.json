@@ -1,0 +1,17 @@
+{
+  "opencode": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/core/OrderQueue.java",
+      "src/test/java/br/com/joaovt/nilo/core/OrderQueueTest.java"
+    ],
+    "ler": []
+  },
+  "antigravity": {
+    "editar": [
+      "src/client/java/br/com/joaovt/nilo/client/NiloShortcut.java"
+    ],
+    "ler": [
+      "src/client/java/br/com/joaovt/nilo/client/NiloClient.java"
+    ]
+  }
+}

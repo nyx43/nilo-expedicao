@@ -1,0 +1,26 @@
+Nilo • Aparências
+
+A textura nilo.png é a aparência original do projeto.
+As duas texturas de exploradores são os PNGs 64×64 originais publicados
+pelo Minecraft Library, sob CC0 1.0, e são carregadas localmente.
+
+Green Jacket Explorer • Masculina • braços clássicos
+https://www.minecraftlibrary.com/en/skins/yesil-ceketli-kasif
+SHA-256 9ca8d1fbcd3eb4949ea779b62c79f058039f0b414797acc78e25aa7f8119f957
+
+Turquoise Explorer Girl • Feminina • braços finos
+https://www.minecraftlibrary.com/en/skins/turkuaz-kasif-kiz-2
+SHA-256 1118f5a5a196c62a464e7725bb6e6fd48e5d9c4ea74ac915f6d5ab12f8340def
+
+https://creativecommons.org/publicdomain/zero/1.0/
+
+Skins enviadas pelo jogador para uso pessoal. Os créditos CC0 acima
+valem apenas para os dois exploradores. Confira as permissões de cada
+autor antes de redistribuir as seis imagens abaixo.
+
+yuta.png  •  2026_12_15_yuta-okkotsu--no-bag--24505372.png
+doubt.png  •  2026_12_16_-doubt-comes-in--24506755.png
+spider.png  •  2026_12_22_spiderman-outfit---boy-ver--24516387.png
+ruby.png  •  2026_12_22_-_-ruby-crystalhart-_----oc-24516546.png
+in_the_end.png  •  2026_12_22_---in-the-end----24516326.png
+femme_soule.png  •  2026_12_21_femme-soule-24515276.png

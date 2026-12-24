@@ -1,0 +1,1 @@
+Complemento de fechamento da rodada 12. A CLI recusou --effort high para o Orchestrator Neon antes de executar a primeira solicitação. Preservar o registro e delegar a avaliação ao mesmo orquestrador com o esforço que ele gerencia.

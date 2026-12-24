@@ -1,0 +1,22 @@
+{
+  "schemaVersion": 1,
+  "id": "nilo",
+  "version": "${mod_version}",
+  "name": "Nilo",
+  "description": "Um companheiro de viagem para Minecraft Java. Fabrique o Apito do Nilo para começar.",
+  "environment": "*",
+  "icon": "assets/nilo/icon.png",
+  "mixins": ["nilo.mixins.json"],
+  "entrypoints": {
+    "main": ["br.com.joaovt.nilo.fabric.NiloMod"],
+    "client": ["br.com.joaovt.nilo.client.NiloClient"]
+  },
+  "depends": {
+    "fabricloader": ">=${fabric_loader_version}",
+    "minecraft": "${minecraft_version}",
+    "java": ">=21",
+    "fabric-api": ">=${fabric_api_version}",
+    "architectury": ">=13.0.8",
+    "playerengine": "*"
+  }
+}

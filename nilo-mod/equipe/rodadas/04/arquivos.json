@@ -1,0 +1,10 @@
+{
+  "opencode": {
+    "editar": ["src/gametest/java/br/com/joaovt/nilo/WoodcutGameTests.java"],
+    "ler": []
+  },
+  "antigravity": {
+    "editar": ["src/client/java/br/com/joaovt/nilo/client/NiloScreen.java"],
+    "ler": []
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "opencode": {
+    "editar": ["src/main/java/br/com/joaovt/nilo/core/OrderQuantity.java", "src/test/java/br/com/joaovt/nilo/core/OrderQuantityTest.java"],
+    "ler": ["src/main/java/br/com/joaovt/nilo/core/WoodOrder.java"]
+  },
+  "antigravity": {
+    "editar": ["src/main/java/br/com/joaovt/nilo/fabric/NiloConfig.java", "src/test/java/br/com/joaovt/nilo/fabric/NiloConfigTest.java"],
+    "ler": ["src/main/java/br/com/joaovt/nilo/world/NiloSkin.java"]
+  }
+}

@@ -1,0 +1,3 @@
+# Integração da rodada 10
+
+O OpenCode com DeepSeek Flash gerou a geometria das obras e cinco testes. O Antigravity com Helium Low desenvolveu a defesa próxima. Revisei e integrei o controle de defesa, a consulta de sino, a prévia e a confirmação da obra, a execução com consumo, a colheita com replantio, as regras de acesso e os testes. Os 91 JUnit e 80 GameTests passaram. A suíte incluiu um kit de ferro completo desde a mochila vazia com 35 minérios expostos, as quatro peças de armadura e as cinco ferramentas. A coleta da horta manteve o trigo vizinho. Na savana em cliente real o trajeto de 1.000 blocos parou a aproximadamente 881 blocos. A rodada 11 continua esse caso.

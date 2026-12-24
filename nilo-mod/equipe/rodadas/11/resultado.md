@@ -1,0 +1,3 @@
+# Revisão de navegação
+
+O processo do Antigravity Orchestrator Neon foi interrompido com código 143 antes de materializar uma proposta. Nenhuma alteração dele entrou na versão. O Codex ajustou a transição para o retorno, mantendo o carregamento da região distante sem uma lacuna entre tarefas. O cliente de laboratório confirmou o seletor de recursos, a página de obras e a busca de materiais. A suíte de integração registrou 80 GameTests aprovados antes de a execução Gradle ser interrompida durante o encerramento. Repetir na pasta principal. O desvio do paredão da savana continua como caso de reprodução em CONTEXTO.md.

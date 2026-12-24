@@ -1,0 +1,1 @@
+Implemente somente a configuração autoJoin em nilo.properties. NiloConfig.read(Path) permanece retornando a skin e atualiza NiloConfig.autoJoin() público estático boolean. Padrão false escrito no arquivo novo. Ausente, inválido ou erro de leitura deve voltar a false mesmo após true. Aceitar espaços e maiúsculas em true. Preservar arquivos existentes e comportamento da skin.

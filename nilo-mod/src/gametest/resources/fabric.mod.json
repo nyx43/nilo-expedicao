@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "nilo_tests",
+  "version": "1.0.0",
+  "environment": "*",
+  "mixins": ["nilo-tests.mixins.json"],
+  "entrypoints": {
+    "fabric-gametest": ["br.com.joaovt.nilo.NiloGameTests", "br.com.joaovt.nilo.WoodcutGameTests", "br.com.joaovt.nilo.LoginGameTests", "br.com.joaovt.nilo.DeliveryGameTests", "br.com.joaovt.nilo.ResourceGameTests", "br.com.joaovt.nilo.ProjectGameTests", "br.com.joaovt.nilo.EngineGameTests", "br.com.joaovt.nilo.MiningProgressGameTests", "br.com.joaovt.nilo.world.EngineLightsGameTests", "br.com.joaovt.nilo.EngineMissionGameTests", "br.com.joaovt.nilo.world.EngineExpeditionGameTests", "br.com.joaovt.nilo.world.EngineIntegrityGameTests", "br.com.joaovt.nilo.world.EngineExpeditionLoopsGameTests"]
+  },
+  "depends": { "nilo": "*" }
+}

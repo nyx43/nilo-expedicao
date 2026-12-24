@@ -1,0 +1,34 @@
+APARÊNCIAS DO NILO   •   Minecraft Java 1.21.1
+
+As nove skins do menu já vêm no mod. Este modelo é opcional e serve
+para trocar as imagens no seu cliente sem recompilar o projeto.
+
+1. Extraia o ZIP em uma pasta chamada Nilo-Skins dentro de resourcepacks
+   no perfil do Minecraft. O arquivo pack.mcmeta deve ficar diretamente
+   dentro de Nilo-Skins, ao lado da pasta assets.
+2. Em assets/nilo/textures/entity, substitua o PNG que quiser por uma
+   skin Java 64 × 64 de mesmo nome e formato de braço.
+
+   nilo.png             Original   • braços clássicos (4 pixels)
+   explorer.png         Masculina  • braços clássicos (4 pixels)
+   explorer_slim.png    Feminina   • braços finos (3 pixels)
+
+   yuta.png             Yuta Okkotsu • braços clássicos (4 pixels)
+   doubt.png            Doubt Comes In • braços finos (3 pixels)
+   spider.png           Spider-Man • braços finos (3 pixels)
+   ruby.png             Ruby Crystalhart • braços finos (3 pixels)
+   in_the_end.png       In the End • braços finos (3 pixels)
+   femme_soule.png      Femme Soule • braços finos (3 pixels)
+
+   Para renomear os retratos, edite os valores em assets/nilo/lang/
+   nos arquivos pt_br.json e en_us.json. Mantenha os nomes curtos.
+
+3. No Minecraft, abra Opções > Pacotes de recursos, ative Nilo-Skins
+   e confirme. Se a pasta já estava ativa, pressione F3 + T para recarregar.
+4. Abra a mochila do Nilo e selecione o retrato da variante alterada.
+
+O servidor salva a variante de cada Nilo. As novas imagens só aparecem
+nos clientes que ativarem este pacote e valem para todos os companheiros
+que usam a mesma variante. Desative o pacote para voltar ao padrão.
+
+Créditos e fontes das imagens originais em NILO-CREDITS.txt.

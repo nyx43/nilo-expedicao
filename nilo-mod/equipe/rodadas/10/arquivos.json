@@ -1,0 +1,15 @@
+{
+  "opencode": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/core/VillagePlans.java",
+      "src/test/java/br/com/joaovt/nilo/core/VillagePlansTest.java"
+    ],
+    "ler": []
+  },
+  "antigravity": {
+    "editar": [
+      "src/main/java/br/com/joaovt/nilo/world/Defense.java"
+    ],
+    "ler": []
+  }
+}

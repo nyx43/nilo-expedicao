@@ -1,0 +1,3 @@
+# Integração da rodada 06
+
+O DeepSeek Flash pelo OpenCode acrescentou o interpretador para 1 a 640 troncos e casos de borda. O Helium pelo Antigravity alterou a entrada automática para arquivos novos. Ambos editaram cópias isoladas da base e5eb54f. O Codex conferiu as alterações, corrigiu a asserção que lia um comentário como valor de configuração e isolou a configuração do GameTest. O servidor de teste cria jogadores simulados sob controle de cada cenário. Os 74 testes JUnit e 60 GameTests passaram na cópia de integração. O uso das novas quantidades na interface e no chat será validado com o painel.

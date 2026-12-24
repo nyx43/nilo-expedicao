@@ -1,0 +1,15 @@
+{
+  "opencode": {
+    "editar": [
+      "src/gametest/java/br/com/joaovt/nilo/ResourceGameTests.java"
+    ],
+    "ler": [
+      "src/gametest/java/br/com/joaovt/nilo/NiloGameTests.java",
+      "src/gametest/java/br/com/joaovt/nilo/WoodcutGameTests.java",
+      "src/gametest/java/br/com/joaovt/nilo/DeliveryGameTests.java",
+      "src/main/java/br/com/joaovt/nilo/world/DeliveryTask.java",
+      "src/main/java/br/com/joaovt/nilo/world/KitDelivery.java",
+      "src/main/java/br/com/joaovt/nilo/world/WorkNote.java"
+    ]
+  }
+}

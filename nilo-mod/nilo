@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+
+case "${1:-ajuda}" in
+  equipe) shift; exec python3 -B equipe/painel.py "$@" ;;
+  compilar) tarefas=(build) ;;
+  testar) tarefas=(-PgameTests test runGameTest) ;;
+  jogar) tarefas=(jogar) ;;
+  -h|--help|ajuda)
+    printf '%s\n' 'Nilo • Fabric 1.21.1' \
+      '  ./nilo equipe      Mostra o estado das rodadas dos três agentes' \
+      '  ./nilo jogar       Abre um cliente de teste separado do seu launcher' \
+      '  ./nilo testar      Executa JUnit e GameTest em um mundo de teste' \
+      '  ./nilo compilar    Gera os dois JARs em instalar/mods e o ZIP em build/distributions'
+    exit 0 ;;
+  *) printf 'Opção desconhecida. Use ./nilo ajuda\n' >&2; exit 2 ;;
+esac
+shift
+
+escolher_jdk_21() {
+  local candidato compilador
+  local -a locais=("${JAVA_HOME:-}")
+  if compilador=$(command -v javac); then
+    locais+=("$(dirname "$(dirname "$(readlink -f "$compilador")")")")
+  fi
+  locais+=(/usr/lib/jvm/*21* "$HOME/.sklauncher/runtime/java-runtime-delta/linux/java-runtime-delta")
+  for candidato in "${locais[@]}"; do
+    [[ -n "$candidato" && -x "$candidato/bin/javac" && -x "$candidato/bin/java" ]] || continue
+    if [[ $("$candidato/bin/javac" -version 2>&1) =~ ^javac[[:space:]]21([.]|$) ]]; then
+      export JAVA_HOME="$candidato"
+      export PATH="$JAVA_HOME/bin:$PATH"
+      return 0
+    fi
+  done
+  printf 'Preciso de um JDK 21. Defina JAVA_HOME para a pasta do JDK 21.\n' >&2
+  exit 1
+}
+escolher_jdk_21
+exec ./gradlew "${tarefas[@]}" "$@"

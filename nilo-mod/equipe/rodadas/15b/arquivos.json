@@ -1,0 +1,10 @@
+{
+  "antigravity": {
+    "editar": [
+      "src/test/java/br/com/joaovt/nilo/core/CompanionBrainTest.java"
+    ],
+    "ler": [
+      "src/main/java/br/com/joaovt/nilo/core/CompanionBrain.java"
+    ]
+  }
+}

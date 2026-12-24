@@ -1,0 +1,1 @@
+Verificar no código se as propostas são compatíveis com o vínculo persistido e o corte de árvores inteiras. Identificar conflitos de arquivo, escolher uma ordem de entrega e registrar limites. Esta rodada é de projeto e revisão. A jogabilidade da versão 0.2.1 fica inalterada.

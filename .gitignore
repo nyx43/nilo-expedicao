@@ -1,0 +1,31 @@
+# Logs e saídas de validação locais
+*.log
+logs-validacao/
+
+# Artefatos de build e caches do Gradle / Loom / Fabric
+.gradle/
+build/
+**/build/
+**/.gradle/
+**/.fabric/
+out/
+run/
+run-*/
+instalar/
+dist/
+
+# Diretório acidental de clientes de teste antigos dentro de nilo-mod
+/nilo-mod/home/
+
+# IDE e sistema
+.idea/
+*.iml
+*.ipr
+*.iws
+.classpath
+.project
+.settings/
+.vscode/
+*.hprof
+.DS_Store
+**/*.swp

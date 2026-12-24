@@ -1,0 +1,144 @@
+plugins {
+    id 'net.fabricmc.fabric-loom-remap' version "${loom_version}"
+}
+
+group = 'br.com.joaovt.nilo'
+version = mod_version
+base.archivesName = "nilo-fabric-${minecraft_version}"
+
+loom {
+    splitEnvironmentSourceSets()
+    mods {
+        nilo {
+            sourceSet sourceSets.main
+            sourceSet sourceSets.client
+        }
+    }
+}
+
+repositories {
+    mavenCentral()
+    maven { url 'https://maven.architectury.dev/' }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.officialMojangMappings()
+    modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    modImplementation "dev.architectury:architectury-fabric:13.0.8"
+    modImplementation files('../playerengine/fabric/build/libs/playerengine-fabric-1.21.1-1.1.11.jar')
+    testImplementation platform('org.junit:junit-bom:5.13.4')
+    testImplementation 'org.junit.jupiter:junit-jupiter'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher'
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = 'UTF-8'
+    options.release = 21
+}
+processResources {
+    def props = [mod_version: project.version, minecraft_version: minecraft_version,
+                 fabric_loader_version: fabric_loader_version, fabric_api_version: fabric_api_version]
+    inputs.properties props
+    filesMatching("fabric.mod.json") { expand props }
+}
+test { useJUnitPlatform() }
+
+// A suíte em jogo é um segundo mod, ativado apenas no laboratório.
+// O jar distribuído nunca contém os jogadores de teste ou as estruturas.
+if (providers.gradleProperty('gameTests').isPresent()) {
+    // O GameTest lê esses arquivos antes de iniciar a simulação local.
+    // Mantenha todos os dados do laboratório dentro de build.
+    tasks.matching { it.name == 'runGameTest' }.configureEach {
+        outputs.upToDateWhen { false }
+        doFirst {
+            def dir = layout.buildDirectory.dir('run/gameTestNormal').get().asFile
+            dir.mkdirs()
+            def propertiesFile = new File(dir, 'server.properties')
+            if (!propertiesFile.exists()) propertiesFile.text = 'server-ip=127.0.0.1\n'
+            // Jogadores simulados são vinculados diretamente em cada cenário.
+            def config = new File(dir, 'config/nilo.properties')
+            config.parentFile.mkdirs()
+            // Os lotes usam bosques vizinhos. Isolar raio para não colher em outro cenário.
+            config.text = 'autoJoin=false\nwoodRadius=16\nloadWorkChunks=true\nautoDeposit=true\n'
+            def agreement = new File(dir, 'eula.txt')
+            if (!agreement.exists()) agreement.text = 'eula=false\n'
+        }
+    }
+    fabricApi {
+        configureTests {
+            createSourceSet = true
+            modId = 'nilo_tests'
+            enableGameTests = true
+            enableClientGameTests = false
+            clearRunDirectory = false
+        }
+    }
+    loom.runs.named('gameTest') {
+        runDir = 'build/run/gameTestNormal'
+    }
+}
+
+// Mantenha os dois JARs de produção separados. O runtime do Loom para
+// desenvolvimento tem classes remapeadas que não servem num perfil comum.
+configurations {
+    installerApi {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+dependencies {
+    installerApi "net.fabricmc.fabric-api:fabric-api:${fabric_api_version}"
+    installerApi "dev.architectury:architectury-fabric:13.0.8"
+}
+def modsDeJogo = files(tasks.named('remapJar'), configurations.installerApi,
+        '../playerengine/fabric/build/libs/playerengine-fabric-1.21.1-1.1.11.jar')
+def arquivosParaInstalar = copySpec {
+    from('LEIA-ME.txt')
+    into('ia') { from('ia') { include 'ponte.py', 'livre.py', 'README.md' } }
+    into('mods') { from modsDeJogo }
+}
+tasks.register('prepararMods', Copy) {
+    group = 'distribution'
+    description = 'Reúne Nilo e Fabric API na pasta instalar/mods.'
+    into layout.projectDirectory.dir('instalar')
+    with arquivosParaInstalar
+}
+tasks.register('pacote', Zip) {
+    group = 'distribution'
+    description = 'Empacota os dois mods e um guia rápido.'
+    archiveBaseName = "Nilo-Fabric-${minecraft_version}"
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    with arquivosParaInstalar
+}
+tasks.register('pacoteSkins', Zip) {
+    group = 'distribution'
+    description = 'Gera um modelo opcional de pacote de recursos para trocar as skins.'
+    archiveBaseName = "Nilo-Skins-${minecraft_version}"
+    destinationDirectory = layout.buildDirectory.dir('distributions')
+    from('skins')
+    from('src/main/resources/NILO-CREDITS.txt')
+    from('src/client/resources/assets/nilo/icon.png') { rename { 'pack.png' } }
+    from('src/client/resources') { include 'assets/nilo/textures/entity/*.png' }
+}
+tasks.named('build') { dependsOn 'prepararMods', 'pacote', 'pacoteSkins' }
+
+tasks.register('jogar', net.fabricmc.loom.task.prod.ClientProductionRunTask) {
+    group = 'fabric'
+    description = 'Abre uma instância local de teste com os JARs de produção.'
+    doNotTrackState('Cada pedido para jogar deve abrir o cliente, mesmo sem alterar os mods.')
+    mods.setFrom(modsDeJogo)
+    runDir = layout.projectDirectory.dir('run/cliente')
+    programArgs.addAll('--username', 'NiloTeste', '--width', '1280', '--height', '720')
+    jvmArgs.add('-Xmx2G')
+    doFirst {
+        def options = runDir.file('options.txt').get().asFile
+        if (!options.exists()) {
+            options.parentFile.mkdirs()
+            options.setText("lang:pt_br\n", 'UTF-8')
+        }
+    }
+}

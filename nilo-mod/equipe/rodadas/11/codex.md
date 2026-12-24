@@ -1,0 +1,1 @@
+Conferir a contribuição do Orchestrator Neon no caminho longo, corrigir a troca de tarefa para retorno e a seleção de pedidos. Repetir a savana normal, JUnit, GameTest e testes de cliente antes de publicar localmente.

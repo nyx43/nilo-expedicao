@@ -1,0 +1,3 @@
+# Rodada 16b · Nilo em modo livre
+
+Helium High, gemini-helium-high, escolhido pela cobertura em 14 e 15. Entregou cinco testes para ia/test_livre.py em 63,3 s, sem executá-los. O coordenador ajustou três grupos de dados de teste. A fala válida não contém quebra de linha, os limites 180 e 181 contam caracteres decodificados e o caso não ASCII é preparado em UTF-8. Cinco testes passaram com o código corrigido. Em quatro cópias sucessivas isoladas o mesmo conjunto falhou uma vez por mutação com ValueError not raised. Remover a comparação de modelo acusou modelo, permitir sete passos acusou 7_acoes, liberar vaga 36 acusou c_s36 e permitir X 13 acusou a_x13. Não houve nova chamada.

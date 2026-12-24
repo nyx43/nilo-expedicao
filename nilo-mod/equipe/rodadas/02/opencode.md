@@ -1,0 +1,1 @@
+Adicione testes JUnit para a futura opção autoJoin em nilo.properties. Contrato: NiloConfig.read(Path) permanece retornando a skin e atualiza NiloConfig.autoJoin() público estático boolean. Padrão false escrito no arquivo novo. Ausente ou inválido deve voltar a false mesmo após true. Aceitar espaços e maiúsculas em true. Preservar arquivos existentes, skin e testes anteriores.

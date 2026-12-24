@@ -1,0 +1,489 @@
+package br.com.joaovt.nilo.world;
+
+import br.com.joaovt.nilo.fabric.NiloMod;
+import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.TaskCatalogue;
+import com.player2.playerengine.automaton.Baritone;
+import com.player2.playerengine.automaton.api.IBaritone;
+import com.player2.playerengine.eventbus.EventBus;
+import com.player2.playerengine.eventbus.Subscription;
+import com.player2.playerengine.eventbus.events.PlayerDamageEvent;
+import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.construction.PlaceBlockNearbyTask;
+import com.player2.playerengine.tasks.container.StoreInContainerTask;
+import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.ItemTarget;
+import java.lang.reflect.Field;
+import java.util.List;
+import java.util.Map;
+import net.fabricmc.fabric.api.event.player.PlayerBlockBreakEvents;
+import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
+import net.minecraft.core.BlockPos;
+import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestHelper;
+import net.minecraft.nbt.CompoundTag;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.Container;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.core.Direction;
+
+/** Testes de regressão para integridade de inventário, conservação em baús e morte durante tarefas. */
+public final class EngineIntegrityGameTests implements FabricGameTest {
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_integrity_partial_chest", timeoutTicks = 200)
+    public void storeIntoPartialChestConservesExactItemCount(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var chestPos = new BlockPos(6, 1, 5);
+        test.setBlock(chestPos, Blocks.CHEST);
+        var absChest = test.absolutePos(chestPos);
+        var chest = (Container) test.getBlockEntity(chestPos);
+        chest.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        nilo.home.toggle(owner, absChest);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.DIAMOND, 10));
+
+        test.assertTrue(nilo.runEngine(owner, actor -> {
+            var target = nilo.home.verified(actor, absChest);
+            if (target == null) return WorkNote.DEPOT_MISSING;
+            return target.countItem(Items.DIAMOND) >= 12 ? WorkNote.DELIVERED : WorkNote.INTERRUPTED;
+        }, mod -> new StoreInContainerTask(absChest, false, new ItemTarget(Items.DIAMOND, 12))),
+                "Iniciar guarda com pilha parcial");
+
+        test.succeedWhen(() -> {
+            int inChest = chest.countItem(Items.DIAMOND);
+            int inBag = bag.countItem(Items.DIAMOND);
+            int dropped = test.getLevel().getEntitiesOfClass(ItemEntity.class,
+                    nilo.getBoundingBox().inflate(8), e -> e.getItem().is(Items.DIAMOND))
+                    .stream().mapToInt(e -> e.getItem().getCount()).sum();
+            test.assertTrue(!nilo.collecting(), "Tarefa encerrada: " + nilo.engineStatus());
+            test.assertTrue(inChest == 12 && inBag == 3 && dropped == 0,
+                    "Conservação exata: baú=" + inChest + " mochila=" + inBag + " drops=" + dropped);
+            test.assertTrue(nilo.orders.note == WorkNote.DELIVERED, "Nota DELIVERED: " + nilo.orders.note);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_integrity_full_chest", timeoutTicks = 200)
+    public void storeIntoFullChestDoesNotMutateOrDuplicate(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var chestPos = new BlockPos(6, 1, 5);
+        test.setBlock(chestPos, Blocks.CHEST);
+        var absChest = test.absolutePos(chestPos);
+        var chest = (Container) test.getBlockEntity(chestPos);
+        for (int i = 0; i < chest.getContainerSize(); i++) {
+            chest.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+        }
+        // Baú parcialmente lotado com 2 espaços em uma pilha de diamantes.
+        chest.setItem(0, new ItemStack(Items.DIAMOND, 62));
+        nilo.home.toggle(owner, absChest);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.DIAMOND, 10));
+
+        test.assertTrue(nilo.runEngine(owner, actor -> {
+            var target = nilo.home.verified(actor, absChest);
+            if (target == null) return WorkNote.DEPOT_MISSING;
+            return target.countItem(Items.DIAMOND) >= 72 ? WorkNote.DELIVERED : WorkNote.DEPOT_FULL;
+        }, mod -> new StoreInContainerTask(absChest, false, new ItemTarget(Items.DIAMOND, 72))),
+                "Iniciar guarda com destino quase cheio");
+
+        test.succeedWhen(() -> {
+            int inChest = chest.countItem(Items.DIAMOND);
+            int inBag = bag.countItem(Items.DIAMOND);
+            int stoneInChest = chest.countItem(Items.COBBLESTONE);
+            test.assertTrue(!nilo.collecting(), "Encerrar ao lotar o destino: " + nilo.engineStatus());
+            test.assertTrue(inChest == 64 && inBag == 8 && stoneInChest == 26 * 64,
+                    "Transferir apenas o espaço real: baú=" + inChest + " mochila=" + inBag + " pedra=" + stoneInChest);
+            test.assertTrue(nilo.orders.note == WorkNote.DEPOT_FULL, "Nota DEPOT_FULL: " + nilo.orders.note);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_integrity_totally_full_chest", timeoutTicks = 200)
+    public void storeIntoCompletelyFullChestMovesNothing(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var chestPos = new BlockPos(6, 1, 5);
+        test.setBlock(chestPos, Blocks.CHEST);
+        var absChest = test.absolutePos(chestPos);
+        var chest = (Container) test.getBlockEntity(chestPos);
+        for (int i = 0; i < chest.getContainerSize(); i++) {
+            chest.setItem(i, new ItemStack(Items.COBBLESTONE, 64));
+        }
+        nilo.home.toggle(owner, absChest);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.DIAMOND, 6));
+
+        test.assertTrue(nilo.runEngine(owner, actor -> WorkNote.DEPOT_FULL,
+                mod -> new StoreInContainerTask(absChest, false, new ItemTarget(Items.DIAMOND, 6))),
+                "Iniciar guarda com baú totalmente cheio");
+
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting(), "Encerrar sem loop quando baú cheio");
+            test.assertTrue(chest.countItem(Items.DIAMOND) == 0 && bag.countItem(Items.DIAMOND) == 6,
+                    "Nada movido nem duplicado: baú=" + chest.countItem(Items.DIAMOND)
+                            + " mochila=" + bag.countItem(Items.DIAMOND));
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_integrity_death_engine", timeoutTicks = 200)
+    public void deathDuringEngineTaskDropsOnceAndStopsTicking(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        bag.setItem(1, new ItemStack(Items.IRON_INGOT, 7));
+        nilo.getLivingInventory().armor.set(2, new ItemStack(Items.IRON_CHESTPLATE));
+        test.setBlock(8, 1, 5, Blocks.IRON_ORE);
+        var xpOrb = new ExperienceOrb(test.getLevel(), nilo.getX(), nilo.getY(), nilo.getZ(), 25);
+        test.getLevel().addFreshEntity(xpOrb);
+        test.assertTrue(nilo.runAutonomous(owner, new AutonomousGather(Items.RAW_IRON, 1)),
+                "Iniciar tarefa autônoma no motor");
+
+        var seq = test.startSequence();
+        seq.thenIdle(5);
+        var deathPos = new BlockPos[1];
+        seq.thenExecute(() -> {
+            test.assertTrue(nilo.collecting(), "Ordem ativa antes da morte");
+            test.assertTrue(nilo.experienceLevel() >= 1, "XP absorvido antes da morte");
+            deathPos[0] = nilo.blockPosition().immutable();
+            nilo.kill();
+            test.assertFalse(nilo.collecting(), "Tarefa encerrada imediatamente na morte");
+            test.assertFalse(nilo.hasWorkTicket(), "Ticket liberado imediatamente na morte");
+            test.assertTrue(bag.isEmpty(), "Mochila limpa na morte");
+            test.assertTrue(nilo.getLivingInventory().main.stream().allMatch(ItemStack::isEmpty),
+                    "Inventário do motor limpo na morte");
+        });
+        seq.thenIdle(25);
+        seq.thenExecute(() -> {
+            test.assertTrue(bag.isEmpty(), "Mochila não pode ser repopulada após a morte");
+            test.assertTrue(nilo.getLivingInventory().main.stream().allMatch(ItemStack::isEmpty),
+                    "Inventário do motor continua vazio");
+            test.assertBlockPresent(Blocks.IRON_ORE, new BlockPos(8, 1, 5));
+            var area = nilo.getBoundingBox().inflate(8);
+            int diamonds = test.getLevel().getEntitiesOfClass(ItemEntity.class, area,
+                    e -> e.getItem().is(Items.DIAMOND)).stream().mapToInt(e -> e.getItem().getCount()).sum();
+            int irons = test.getLevel().getEntitiesOfClass(ItemEntity.class, area,
+                    e -> e.getItem().is(Items.IRON_INGOT)).stream().mapToInt(e -> e.getItem().getCount()).sum();
+            int chests = test.getLevel().getEntitiesOfClass(ItemEntity.class, area,
+                    e -> e.getItem().is(Items.IRON_CHESTPLATE)).stream().mapToInt(e -> e.getItem().getCount()).sum();
+            int orbs = test.getLevel().getEntitiesOfClass(ExperienceOrb.class, area,
+                    ExperienceOrb::isAlive).stream().mapToInt(ExperienceOrb::getValue).sum();
+            test.assertTrue(diamonds == 5 && irons == 7 && chests == 1,
+                    "Drops exatos sem duplicação: diamantes=" + diamonds + " ferros=" + irons + " peitorais=" + chests);
+            test.assertTrue(orbs >= 25, "XP dropado na morte: " + orbs);
+            test.assertFalse(nilo.hasWorkTicket(), "Sem ticket após a morte");
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_perm_break_denied", timeoutTicks = 120)
+    public void engineRefusesBreakingProtectedBlockViaNormalCommand(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var orePos = new BlockPos(6, 1, 5);
+        var absOre = test.absolutePos(orePos);
+        test.setBlock(orePos, Blocks.IRON_ORE);
+        nilo.backpack().setItem(0, new ItemStack(Items.STONE_PICKAXE));
+        owner.getAbilities().mayBuild = false;
+
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                ignored -> TaskCatalogue.getItemTask(Items.RAW_IRON, 1)), "Iniciar coleta sem permissão");
+        var seq = test.startSequence();
+        seq.thenIdle(30);
+        seq.thenExecute(() -> {
+            test.assertBlockPresent(Blocks.IRON_ORE, orePos);
+            test.assertFalse(nilo.getInteractionManager().tryBreakBlock(absOre),
+                    "tryBreakBlock recusado sem permissão de construir");
+            test.assertBlockPresent(Blocks.IRON_ORE, orePos);
+            test.assertTrue(nilo.backpack().countItem(Items.RAW_IRON) == 0, "Sem ferro bruto extraído");
+            // Restaura mayBuild mas bloqueia via PlayerBlockBreakEvents.BEFORE (mesmo caminho dos claims Fabric).
+            owner.getAbilities().mayBuild = true;
+            PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, entity) -> !pos.equals(absOre));
+            test.assertFalse(nilo.getInteractionManager().tryBreakBlock(absOre),
+                    "tryBreakBlock recusado por PlayerBlockBreakEvents.BEFORE");
+            test.assertBlockPresent(Blocks.IRON_ORE, orePos);
+            nilo.cancelOrder(owner);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_perm_place_denied", timeoutTicks = 120)
+    public void engineRefusesPlacingWhenPermissionDenied(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        nilo.backpack().setItem(0, new ItemStack(Items.CRAFTING_TABLE));
+        owner.getAbilities().mayBuild = false;
+        var target = new BlockPos(6, 1, 5);
+        var absTarget = test.absolutePos(target);
+        var absSupport = absTarget.below();
+
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                mod -> PlaceBlockNearbyTask.workstation(mod, Blocks.CRAFTING_TABLE)),
+                "Iniciar colocação sem permissão");
+        var seq = test.startSequence();
+        seq.thenIdle(15);
+        seq.thenExecute(() -> {
+            var hit = new BlockHitResult(Vec3.atBottomCenterOf(absTarget), Direction.UP, absSupport, false);
+            var result = nilo.getInteractionManager().interactBlock(
+                    nilo, test.getLevel(), nilo.getMainHandItem(), InteractionHand.MAIN_HAND, hit);
+            test.assertFalse(result.consumesAction(), "interactBlock deve recusar sem permissão: " + result);
+            test.assertTrue(BlockPos.betweenClosedStream(1, 1, 1, 11, 3, 11)
+                    .noneMatch(pos -> test.getBlockState(pos).is(Blocks.CRAFTING_TABLE)),
+                    "Nenhuma bancada colocada sem permissão");
+            test.assertTrue(nilo.backpack().countItem(Items.CRAFTING_TABLE) == 1,
+                    "Bancada permanece intacta na mochila");
+            nilo.cancelOrder(owner);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_perm_furnace_locked", timeoutTicks = 140)
+    public void engineRefusesLockedFurnaceAccess(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var furnacePos = new BlockPos(6, 1, 5);
+        var absFurnace = test.absolutePos(furnacePos);
+        test.setBlock(furnacePos, Blocks.FURNACE);
+        var furnace = (FurnaceBlockEntity) test.getLevel().getBlockEntity(absFurnace);
+        var tag = furnace.saveWithoutMetadata(test.getLevel().registryAccess());
+        tag.putString("Lock", "ChaveSecreta");
+        furnace.loadWithComponents(tag, test.getLevel().registryAccess());
+        furnace.setItem(0, new ItemStack(Items.RAW_IRON, 4));
+        furnace.setItem(2, new ItemStack(Items.IRON_INGOT, 3));
+        furnace.setChanged();
+
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                ignored -> TaskCatalogue.getItemTask(Items.IRON_INGOT, 1)),
+                "Iniciar pedido perto de fornalha trancada");
+        var seq = test.startSequence();
+        seq.thenIdle(25);
+        seq.thenExecute(() -> {
+            test.assertTrue(furnace.getItem(2).getCount() == 3 && furnace.getItem(2).is(Items.IRON_INGOT),
+                    "Saída da fornalha trancada preservada: " + furnace.getItem(2));
+            test.assertTrue(furnace.getItem(0).getCount() == 4 && furnace.getItem(0).is(Items.RAW_IRON),
+                    "Entrada da fornalha trancada preservada: " + furnace.getItem(0));
+            test.assertTrue(nilo.backpack().countItem(Items.IRON_INGOT) == 0,
+                    "Nenhum lingote furtado da fornalha trancada");
+            nilo.cancelOrder(owner);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_perm_depot_revoked", timeoutTicks = 160)
+    public void engineRefusesStoringWhenDepotPermissionRevoked(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var chestPos = new BlockPos(6, 1, 5);
+        test.setBlock(chestPos, Blocks.CHEST);
+        var absChest = test.absolutePos(chestPos);
+        var chest = (Container) test.getBlockEntity(chestPos);
+        nilo.home.toggle(owner, absChest);
+        nilo.backpack().setItem(0, new ItemStack(Items.DIAMOND, 4));
+        owner.getAbilities().mayBuild = false;
+
+        StoreInContainerTask[] ref = new StoreInContainerTask[1];
+        test.assertTrue(nilo.runEngine(owner, actor -> {
+            if (ref[0] != null && ref[0].isAccessDenied()) return WorkNote.DENIED;
+            return nilo.home.verified(actor, absChest) == null ? WorkNote.DENIED : WorkNote.DELIVERED;
+        }, mod -> ref[0] = new StoreInContainerTask(absChest, false, new ItemTarget(Items.DIAMOND, 4))),
+                "Iniciar entrega com permissão revogada");
+
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting(), "Encerrar ao detectar acesso negado");
+            test.assertTrue(nilo.orders.note == WorkNote.DENIED, "Nota DENIED: " + nilo.orders.note);
+            test.assertTrue(chest.countItem(Items.DIAMOND) == 0 && nilo.backpack().countItem(Items.DIAMOND) == 4,
+                    "Baú e mochila intactos após recusa: baú=" + chest.countItem(Items.DIAMOND)
+                            + " mochila=" + nilo.backpack().countItem(Items.DIAMOND));
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_lifecycle_repeat", timeoutTicks = 900)
+    public void repeatedOrdersReleaseListenersRulesAndChunksCleanly(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var baritone = (Baritone) IBaritone.KEY.get(nilo);
+        var extra = baritone.getExtraBaritoneSettings();
+        var level = test.getLevel();
+        var target = test.absolutePos(new BlockPos(10, 1, 5));
+        int[] state = {0, 0, 0, 0, 0, 0, 0}; // step, subTick, baseListeners, baseBreak, basePlace, baseThrow, baseApi
+        int[] baseChunks = {0};
+        long[] baseHeap = {0};
+        final int totalOrders = 30;
+        var seq = test.startSequence();
+
+        // Warm-up de 1 ordem para estabilizar caches estáticos.
+        seq.thenExecute(() -> test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                mod -> new IdleLifecycleTask()), "Warm-up"));
+        seq.thenIdle(3);
+        seq.thenExecute(() -> {
+            nilo.cancelOrder(owner);
+            state[2] = countEventBusSubscribers();
+            state[3] = extra.getBreakAvoiders().size();
+            state[4] = extra.getPlaceAvoiders().size();
+            state[5] = baritone.settings().acceptableThrowawayItems.get().size();
+            state[6] = PlayerEngineController.staticAPIServices.size();
+            baseChunks[0] = level.getForcedChunks().size();
+            baseHeap[0] = usedHeapAfterGc();
+        });
+
+        for (int i = 0; i < totalOrders; i++) {
+            final int idx = i;
+            seq.thenExecute(() -> {
+                if (idx % 3 == 0) {
+                    nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new GetToBlockTask(target));
+                } else {
+                    nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask());
+                }
+            });
+            // A cada 10 ordens roda 22 ticks para atravessar o ciclo de 20 ticks do ChunkLoadingTracker.
+            seq.thenIdle(idx % 10 == 0 ? 22 : 2);
+            seq.thenExecute(() -> {
+                if (idx % 3 == 2) {
+                    nilo.cancelOrder(owner);
+                } else {
+                    nilo.cancelOrder(owner);
+                }
+            });
+        }
+
+        seq.thenIdle(5);
+        seq.thenExecute(() -> {
+            int afterListeners = countEventBusSubscribers();
+            int afterBreak = extra.getBreakAvoiders().size();
+            int afterPlace = extra.getPlaceAvoiders().size();
+            int afterThrow = baritone.settings().acceptableThrowawayItems.get().size();
+            int afterApi = PlayerEngineController.staticAPIServices.size();
+            int afterChunks = level.getForcedChunks().size();
+            long afterHeap = usedHeapAfterGc();
+            long deltaHeap = afterHeap - baseHeap[0];
+            System.out.println("NILO_LIFECYCLE_BENCH orders=" + totalOrders
+                    + " listeners=" + state[2] + "->" + afterListeners
+                    + " breakAvoiders=" + state[3] + "->" + afterBreak
+                    + " placeAvoiders=" + state[4] + "->" + afterPlace
+                    + " throwaways=" + state[5] + "->" + afterThrow
+                    + " apiServices=" + state[6] + "->" + afterApi
+                    + " forcedChunks=" + baseChunks[0] + "->" + afterChunks
+                    + " heapBytes=" + baseHeap[0] + "->" + afterHeap
+                    + " deltaBytes=" + deltaHeap);
+            test.assertFalse(nilo.hasWorkTicket(), "WorkTicket liberado após " + totalOrders + " ordens");
+            test.assertTrue(afterListeners == state[2],
+                    "Ouvintes retidos no EventBus: antes=" + state[2] + " depois=" + afterListeners);
+            test.assertTrue(afterBreak == state[3],
+                    "breakAvoiders retidos: antes=" + state[3] + " depois=" + afterBreak);
+            test.assertTrue(afterPlace == state[4],
+                    "placeAvoiders retidos: antes=" + state[4] + " depois=" + afterPlace);
+            test.assertTrue(afterThrow == state[5],
+                    "acceptableThrowawayItems cresceu: antes=" + state[5] + " depois=" + afterThrow);
+            test.assertTrue(afterApi == state[6],
+                    "staticAPIServices retidos: antes=" + state[6] + " depois=" + afterApi);
+            test.assertTrue(afterChunks == baseChunks[0],
+                    "Chunks forçados vazados: antes=" + baseChunks[0] + " depois=" + afterChunks);
+            test.succeed();
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_owner_no_retaliation", timeoutTicks = 120)
+    public void ownerHitDoesNotTriggerRetaliation(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        nilo.setHealth(10.0F);
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask()),
+                "Iniciar ordem para testar não retaliação ao dono");
+        var seq = test.startSequence();
+        seq.thenIdle(3);
+        seq.thenExecute(() -> {
+            EventBus.publish(new PlayerDamageEvent(nilo, test.getLevel().damageSources().playerAttack(owner), 1.0F));
+            EventBus.publish(new PlayerDamageEvent(nilo, test.getLevel().damageSources().playerAttack(owner), 1.0F));
+        });
+        seq.thenIdle(20);
+        seq.thenExecute(() -> {
+            test.assertTrue(nilo.collecting(), "Ordem principal continua após golpe acidental do dono");
+            String status = String.valueOf(nilo.engineStatus());
+            test.assertFalse(status.contains("KillPlayerTask") || status.contains("Killing player"),
+                    "Nilo não pode retaliar contra o próprio dono: " + status);
+            nilo.cancelOrder(owner);
+            test.succeed();
+        });
+    }
+
+    private static int countEventBusSubscribers() {
+        try {
+            Field topicsField = EventBus.class.getDeclaredField("topics");
+            topicsField.setAccessible(true);
+            @SuppressWarnings("unchecked")
+            Map<Class<?>, List<Subscription<?>>> topics = (Map<Class<?>, List<Subscription<?>>>) topicsField.get(null);
+            int total = 0;
+            for (var list : topics.values()) {
+                for (var sub : list) {
+                    if (sub != null) total++;
+                }
+            }
+            return total;
+        } catch (ReflectiveOperationException ex) {
+            throw new RuntimeException(ex);
+        }
+    }
+
+    private static long usedHeapAfterGc() {
+        Runtime rt = Runtime.getRuntime();
+        for (int i = 0; i < 3; i++) {
+            System.gc();
+            try {
+                Thread.sleep(25);
+            } catch (InterruptedException ignored) {
+                Thread.currentThread().interrupt();
+            }
+        }
+        return rt.totalMemory() - rt.freeMemory();
+    }
+
+    private static final class IdleLifecycleTask extends Task {
+        @Override protected void onStart() {}
+        @Override protected Task onTick() { return null; }
+        @Override protected void onStop(Task other) {}
+        @Override protected boolean isEqual(Task other) { return other instanceof IdleLifecycleTask; }
+        @Override protected String toDebugString() { return "idle_lifecycle"; }
+    }
+
+    private static void floor(GameTestHelper test) {
+        for (int x = 0; x < 13; x++) {
+            for (int z = 0; z < 13; z++) {
+                test.setBlock(x, 0, z, Blocks.COBBLESTONE);
+                for (int y = 1; y <= 5; y++) test.setBlock(x, y, z, Blocks.AIR);
+            }
+        }
+    }
+
+    @SuppressWarnings("removal")
+    private static ServerPlayer player(GameTestHelper test) {
+        var owner = test.makeMockServerPlayerInLevel();
+        owner.moveTo(test.absolutePos(new BlockPos(3, 1, 5)), 0, 0);
+        return owner;
+    }
+
+    private static NiloEntity companion(GameTestHelper test, ServerPlayer owner) {
+        var nilo = NiloMod.COMPANION.create(test.getLevel());
+        nilo.bind(owner);
+        var pos = test.absolutePos(new BlockPos(5, 1, 5));
+        nilo.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 0, 0);
+        test.getLevel().addFreshEntity(nilo);
+        return nilo;
+    }
+}
