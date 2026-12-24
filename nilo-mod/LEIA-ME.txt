@@ -1,9 +1,11 @@
 NILO 0.4.0   •   FABRIC   •   Minecraft Java 1.21.1
 
 1. Faça backup do mundo. Use Java 21 e Fabric Loader 0.19.3 ou superior.
-2. Copie os arquivos da pasta mods para a pasta mods do perfil. Substitua o
-   Nilo anterior e deixe uma única Fabric API compatível. Instale os mesmos
-   mods também no servidor dedicado, se houver.
+2. Extraia o ZIP. Copie os quatro JARs de mods para a pasta mods do perfil:
+   Nilo, o fork do PlayerEngine incluído no ZIP, Fabric API e Architectury
+   API. Remova as versões anteriores desses mods antes de copiar. O Nilo
+   exige o fork do pacote. Instale os mesmos JARs no servidor dedicado,
+   se houver.
 3. Abra um mundo normal. Em instalações novas, a entrada automática já vem
    ligada. Em perfis antigos, confira autoJoin=true em config/nilo.properties
    e reabra o mundo. O apito é feito com uma pena, um graveto e cobre em
@@ -61,6 +63,13 @@ Usa tochas da mochila para iluminar pontos escuros ao redor do caminho.
 Recolhe carvão, ferro, ouro e diamante expostos perto da rota, quando há
 ferramenta adequada e espaço. O desvio é limitado e a missão é retomada.
 
+/nilo motor economia ligar
+Usa pedra em vez de madeira quando ambas podem gerar o drop e poupa as
+picaretas de nível mais alto quando uma de pedra é suficiente.
+
+/nilo motor rota ligar
+Mostra o trecho atual da rota 3D com partículas.
+
 /nilo motor escavar <x1> <y1> <z1> <x2> <y2> <z2>
 Escava até 256 blocos entre dois cantos próximos, incluindo os cantos.
 Blocos protegidos são preservados. O painel avisa se restaram blocos.
@@ -68,7 +77,8 @@ Use /nilo cancelar para interromper uma ordem ativa.
 
 Durante uma missão do motor, o Nilo pode procurar comida quando a fome
 está baixa. Se a busca falhar e a situação ficar crítica, a ordem termina
-com o aviso de falta de comida. Forneça comida e repita a ordem.
+com o aviso de falta de comida. Em uma missão autônoma pausada, o Nilo pode
+retomar quando houver comida ou animais por perto.
 
 /nilo motor kit diamante encantar
 Inicia a missão autônoma de fabricar e encantar as nove peças de diamante.
