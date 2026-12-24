@@ -35,28 +35,6 @@ import net.minecraft.world.item.alchemy.Potions;
 import net.minecraft.world.level.block.Blocks;
 
 public final class EngineGameTests implements FabricGameTest {
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_engine_iron_tool")
-    public void ironOreOnlyDropsWithSuitablePickaxe(GameTestHelper test) {
-        var owner = player(test);
-        var nilo = firstCall(test, owner);
-        var weakOre = new BlockPos(4, 1, 3);
-        var validOre = new BlockPos(5, 1, 3);
-        test.setBlock(weakOre, Blocks.IRON_ORE);
-        test.setBlock(validOre, Blocks.IRON_ORE);
-        var level = test.getLevel();
-        var drops = nilo.getBoundingBox().inflate(10);
-        nilo.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.WOODEN_PICKAXE));
-        test.assertTrue(nilo.getInteractionManager().tryBreakBlock(test.absolutePos(weakOre)), "Quebrar bloco com madeira");
-        test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, drops, e -> e.getItem().is(Items.RAW_IRON)).isEmpty(),
-                "Picareta de madeira não produz ferro bruto");
-
-        nilo.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
-        test.assertTrue(nilo.getInteractionManager().tryBreakBlock(test.absolutePos(validOre)), "Quebrar bloco com pedra");
-        test.assertFalse(level.getEntitiesOfClass(ItemEntity.class, drops, e -> e.getItem().is(Items.RAW_IRON)).isEmpty(),
-                "Picareta de pedra produz ferro bruto");
-        test.succeed();
-    }
-
     @GameTest(template = "nilo_tests:grove", batch = "nilo_engine_reserved_blocks")
     public void navigationDoesNotSpendProtectedIngredients(GameTestHelper test) {
         var owner = player(test);

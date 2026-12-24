@@ -40,6 +40,32 @@ import net.minecraft.core.Direction;
 
 /** Testes de regressão para integridade de inventário, conservação em baús e morte durante tarefas. */
 public final class EngineIntegrityGameTests implements FabricGameTest {
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_engine_iron_tool")
+    public void ironOreOnlyDropsWithSuitablePickaxe(GameTestHelper test) {
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var weakOre = new BlockPos(4, 1, 3);
+        var validOre = new BlockPos(5, 1, 3);
+        test.setBlock(weakOre, Blocks.IRON_ORE);
+        test.setBlock(validOre, Blocks.IRON_ORE);
+        var level = test.getLevel();
+        var drops = nilo.getBoundingBox().inflate(10);
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE,
+                mod -> new IdleLifecycleTask()),
+                "Iniciar ordem com permissão para testar a ferramenta");
+        nilo.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.WOODEN_PICKAXE));
+        test.assertTrue(nilo.getInteractionManager().tryBreakBlock(test.absolutePos(weakOre)), "Quebrar bloco com madeira");
+        test.assertTrue(level.getEntitiesOfClass(ItemEntity.class, drops, e -> e.getItem().is(Items.RAW_IRON)).isEmpty(),
+                "Picareta de madeira não produz ferro bruto");
+
+        nilo.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_PICKAXE));
+        test.assertTrue(nilo.getInteractionManager().tryBreakBlock(test.absolutePos(validOre)), "Quebrar bloco com pedra");
+        test.assertFalse(level.getEntitiesOfClass(ItemEntity.class, drops, e -> e.getItem().is(Items.RAW_IRON)).isEmpty(),
+                "Picareta de pedra produz ferro bruto");
+        nilo.cancelOrder(owner);
+        test.succeed();
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_integrity_partial_chest", timeoutTicks = 200)
     public void storeIntoPartialChestConservesExactItemCount(GameTestHelper test) {
         floor(test);
@@ -585,6 +611,34 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
                 "Guardar o escudo em uma vaga livre exatamente uma vez");
         nilo.cancelOrder(owner);
         test.assertTrue(bag.countItem(Items.SHIELD) == 1, "Sincronizar um escudo para a mochila");
+        test.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_perm_break_context", timeoutTicks = 120)
+    public void engineBreakRechecksProtectionAndRefusesWithoutAnOrder(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var ore = new BlockPos(6, 1, 5);
+        var absOre = test.absolutePos(ore);
+        test.setBlock(ore, Blocks.IRON_ORE);
+        var interaction = nilo.getInteractionManager();
+        test.assertFalse(interaction.tryBreakBlock(absOre), "Sem ordem ainda não há autorização");
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask()),
+                "Iniciar ordem com dono autorizado");
+
+        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, entity) -> {
+            if (level == test.getLevel() && pos.equals(absOre)) player.getAbilities().mayBuild = false;
+            return true;
+        });
+        test.assertFalse(interaction.tryBreakBlock(absOre),
+                "Revalidar permissão se um callback mudar as condições durante a quebra");
+        test.assertBlockPresent(Blocks.IRON_ORE, ore);
+
+        owner.getAbilities().mayBuild = true;
+        nilo.cancelOrder(owner);
+        test.assertFalse(interaction.tryBreakBlock(absOre), "Cancelar remove a autorização do motor");
+        test.assertBlockPresent(Blocks.IRON_ORE, ore);
         test.succeed();
     }
 

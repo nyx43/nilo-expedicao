@@ -136,6 +136,8 @@ public final class NiloEntity extends PathfinderMob
         super(type, level);
         this.breakHooks = breakHooks;
         this.settings = settings;
+        engineInteraction.setBreakGuard(pos -> false);
+        engineInteraction.setPlaceGuard(pos -> false);
         wood = new WoodOrders(this, backpack);
         backpack.addListener(container -> { backpackRevision++; invalidateDecision(); });
         skin(initialSkin);
@@ -567,6 +569,11 @@ public final class NiloEntity extends PathfinderMob
 
     WoodOrder woodOrder() { return orders.active; }
 
+    ServerPlayer engineOwner(ServerLevel level) {
+        if (level.getPlayerByUUID(owner) instanceof ServerPlayer actor) return actor;
+        return level.getServer().getPlayerList().getPlayer(owner);
+    }
+
     ServerPlayer offlinePermissionContext(ServerLevel level) {
         var profile = new com.mojang.authlib.GameProfile(owner, "NiloOffline");
         var fake = net.fabricmc.fabric.api.entity.FakePlayer.get(level, profile);
@@ -691,12 +698,11 @@ public final class NiloEntity extends PathfinderMob
         }
         if (!level().isClientSide && isAlive() && !isDeadOrDying() && owner != null && level() instanceof ServerLevel serverLevel
                 && task instanceof EngineTask engineTask) {
-            engineInteraction.update();
             engineInventory.updateItems();
             attackStrengthTicker++;
             if (tickCount % 10 == 0) NiloBonds.of(serverLevel.getServer()).track(owner, this);
             workChunks.follow(serverLevel, this);
-            engineTask.tick(serverLevel.getPlayerByUUID(owner) instanceof ServerPlayer actor ? actor : null);
+            engineTask.tick(engineOwner(serverLevel));
             if (tickCount % 10 == 0) sendRouteParticles(serverLevel);
             if (task instanceof EngineTask activeEngine) {
                 if (activeEngine.suspended()) {

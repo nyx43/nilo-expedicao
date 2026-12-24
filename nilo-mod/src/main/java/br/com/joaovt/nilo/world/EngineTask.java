@@ -92,7 +92,9 @@ final class EngineTask implements CompanionTask {
                 Items.CARROT, Items.SWEET_BERRIES, Items.BEEF, Items.PORKCHOP, Items.MUTTON, Items.CHICKEN,
                 Items.RABBIT, Items.COD, Items.SALMON, Items.POTATO);
         controller.getFoodChain().enableMissionSurvival();
-        refreshPermissions(owner);
+        if (nilo.level() instanceof ServerLevel level) {
+            refreshPermissions(owner == null ? nilo.engineOwner(level) : owner);
+        }
         var interaction = nilo.getInteractionManager();
         interaction.setBreakGuard(this::canEngineBreak);
         interaction.setPlaceGuard(this::canEnginePlace);
@@ -116,30 +118,37 @@ final class EngineTask implements CompanionTask {
             offlinePermissions.setPos(nilo.getX(), nilo.getY(), nilo.getZ());
             permissions = offlinePermissions;
         }
-        currentPermissions = permissions;
-        return permissions;
+        currentPermissions = permissions != null && nilo.canControl(permissions) ? permissions : null;
+        return currentPermissions;
     }
 
     private boolean canEngineBreak(BlockPos pos) {
-        if (currentPermissions == null || !(nilo.level() instanceof ServerLevel level)) return false;
+        ServerPlayer actor = currentPermissions;
+        if (actor == null || !(nilo.level() instanceof ServerLevel level) || !canModify(level, actor, pos)) return false;
+        var state = level.getBlockState(pos);
+        if (state.isAir() || state.hasBlockEntity() || state.getBlock() instanceof GameMasterBlock
+                || state.getDestroySpeed(level, pos) < 0.0F) return false;
+        return canRemoveSupport(level, pos)
+                && nilo.breakHooks.allowed(level, actor, pos, state)
+                && actor == currentPermissions && canModify(level, actor, pos)
+                && level.getBlockState(pos) == state && canRemoveSupport(level, pos);
+    }
+
+    private boolean canModify(ServerLevel level, ServerPlayer actor, BlockPos pos) {
+        return !stopping && level.getServer().isSameThread() && !level.isOutsideBuildHeight(pos)
+                && nilo.canControl(actor) && HomeBase.canPlace(level, actor, pos);
+    }
+
+    private boolean canRemoveSupport(ServerLevel level, BlockPos pos) {
         if (autonomous() && pos.getY() == nilo.getBlockY() - 1) {
             var box = nilo.getBoundingBox();
             if (box.maxX > pos.getX() && box.minX < pos.getX() + 1
                     && box.maxZ > pos.getZ() && box.minZ < pos.getZ() + 1) return false;
         }
-        if (!TreeFelling.allowed(level, currentPermissions)
-                || !level.isLoaded(pos)
-                || !level.getWorldBorder().isWithinBounds(pos)
-                || !level.mayInteract(currentPermissions, pos)) return false;
-        var state = level.getBlockState(pos);
-        if (state.isAir() || state.hasBlockEntity() || state.getBlock() instanceof GameMasterBlock
-                || state.getDestroySpeed(level, pos) < 0.0F) return false;
         for (var player : level.players()) {
-            if (player.isAlive() && !player.isSpectator() && player.blockPosition().below().equals(pos)) {
-                return false;
-            }
+            if (player.isAlive() && !player.isSpectator() && player.blockPosition().below().equals(pos)) return false;
         }
-        return nilo.breakHooks.allowed(level, currentPermissions, pos, state);
+        return true;
     }
 
     private void afterEngineBreak(BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {
@@ -150,7 +159,7 @@ final class EngineTask implements CompanionTask {
 
     private boolean canEnginePlace(BlockPos pos) {
         if (currentPermissions == null || !(nilo.level() instanceof ServerLevel level)) return false;
-        return HomeBase.canPlace(level, currentPermissions, pos);
+        return canModify(level, currentPermissions, pos);
     }
 
     private boolean canEngineFurnace(BlockPos pos) {
@@ -334,8 +343,9 @@ final class EngineTask implements CompanionTask {
             nilo.order(Order.STAY);
             return;
         }
-        if (actor != null && !nilo.canControl(actor)) actor = null;
-        if (!autonomous() && actor == null) {
+        boolean canWork = actor == null ? autonomous() : nilo.canControl(actor);
+        if (!canWork) {
+            currentPermissions = null;
             if (!suspended) {
                 if (nilo.isUsingItem()) nilo.stopUsingItem();
                 controller.getBaritone().getPathingBehavior().forceCancel();
@@ -379,6 +389,8 @@ final class EngineTask implements CompanionTask {
         controller.getExtraBaritoneSettings().setPickaxeEconomy(nilo.enginePickaxeEconomy);
         nilo.showAxe(ItemStack.EMPTY);
         ServerPlayer permissions = refreshPermissions(actor);
+        nilo.getInteractionManager().update();
+        if (!nilo.workingOn(this)) return;
         ore.owner(permissions);
         torchRestock.owner(permissions);
         controller.serverTick();
@@ -423,8 +435,8 @@ final class EngineTask implements CompanionTask {
             controller.stop();
         } finally {
             var interaction = nilo.getInteractionManager();
-            interaction.setBreakGuard(null);
-            interaction.setPlaceGuard(null);
+            interaction.setBreakGuard(pos -> false);
+            interaction.setPlaceGuard(pos -> false);
             interaction.setBreakPostHook(null);
             controller.setFurnaceAccessGuard(null);
             controller.setContainerAccessGuard(null);
