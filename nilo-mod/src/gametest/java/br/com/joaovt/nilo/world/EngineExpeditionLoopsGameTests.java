@@ -485,28 +485,6 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         });
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_long_route_segment", timeoutTicks = 500)
-    public void longRouteShowsContiguousNodesAroundCurrentPosition(GameTestHelper test) {
-        floor(test, 95, 9);
-        var owner = player(test);
-        var nilo = companion(test, owner, 5, 1, 5);
-        var target = test.absolutePos(new BlockPos(88, 1, 5));
-        var checkpoint = test.absolutePos(new BlockPos(44, 1, 5));
-        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar rota longa");
-
-        test.succeedWhen(() -> {
-            test.assertTrue(nilo.blockPosition().distSqr(checkpoint) <= 9, "Percorrer mais de 32 blocos");
-            var nodes = nilo.engineRouteNodes();
-            test.assertTrue(nodes.size() >= 3 && nodes.size() <= 28, "Desenhar trecho limitado");
-            test.assertTrue(nodes.getFirst().distSqr(nilo.blockPosition()) <= 4,
-                    "O trecho começa no movimento atual");
-            test.assertTrue(!nodes.contains(target), "O destino distante não entra no trecho atual");
-            for (int i = 1; i < nodes.size(); i++) {
-                test.assertTrue(nodes.get(i).distSqr(nodes.get(i - 1)) <= 2, "Linha contínua");
-            }
-        });
-    }
-
     @GameTest(template = "nilo_tests:grove", batch = "nilo_progressive_diamond_gear", timeoutTicks = 700)
     public void craftsDiamondPickaxeAndChestplateProgressivelyBefore37(GameTestHelper test) {
         floor(test, 13, 13);

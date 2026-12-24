@@ -248,9 +248,12 @@ final class EngineTask implements CompanionTask {
     List<BlockPos> routeNodes() {
         var current = controller.getBaritone().getPathingBehavior().getCurrent();
         if (current == null) return List.of();
-        var positions = current.getPath().positions();
+        return visibleRoute(current.getPath().positions(), current.getPosition());
+    }
+
+    static List<BlockPos> visibleRoute(List<? extends BlockPos> positions, int index) {
         if (positions.isEmpty()) return List.of();
-        int start = Math.clamp(current.getPosition(), 0, positions.size() - 1);
+        int start = Math.clamp(index, 0, positions.size() - 1);
         return List.copyOf(positions.subList(start, Math.min(positions.size(), start + 28)));
     }
 
