@@ -321,7 +321,7 @@ public class LivingEntityInteractionManager {
    }
 
    public boolean tryBreakBlock(BlockPos pos) {
-      if (!this.breakGuard.test(pos)) {
+      if (this.world != this.livingEntity.level() || !this.breakGuard.test(pos)) {
          return false;
       }
       BlockState blockState = this.world.getBlockState(pos);
@@ -565,6 +565,9 @@ public class LivingEntityInteractionManager {
 
    public InteractionResult interactBlock(LivingEntity player, Level world, ItemStack stack, InteractionHand hand, BlockHitResult hitResult) {
       BlockPos blockPos = hitResult.getBlockPos();
+      if (player != this.livingEntity || world != player.level() || !this.placeGuard.test(blockPos)) {
+         return InteractionResult.FAIL;
+      }
       BlockState blockState = world.getBlockState(blockPos);
       if (!blockState.getBlock().isEnabled(world.enabledFeatures())) {
          return InteractionResult.FAIL;
@@ -572,8 +575,7 @@ public class LivingEntityInteractionManager {
          BlockPos placeTarget = blockState.canBeReplaced() ? blockPos : blockPos.relative(hitResult.getDirection());
          boolean bl = !player.getMainHandItem().isEmpty() || !player.getOffhandItem().isEmpty();
          boolean bl2 = this.shouldCancelInteraction() && bl;
-         ItemStack itemStack = stack.copy();
-         if (!bl2 && this.placeGuard.test(blockPos)) {
+         if (!bl2) {
             try {
                InteractionResult actionResult = blockState.useItemOn(stack, world, null, hand, hitResult).result();
                if (actionResult.consumesAction()) {
@@ -584,7 +586,8 @@ public class LivingEntityInteractionManager {
          }
 
          if (!stack.isEmpty()) {
-            if (!this.placeGuard.test(placeTarget)) {
+            if (!this.placeGuard.test(blockPos)
+               || (!placeTarget.equals(blockPos) && !this.placeGuard.test(placeTarget))) {
                return InteractionResult.FAIL;
             }
             UseOnContext itemUsageContext = new UseOnContext(player.level(), null, hand, player.getItemInHand(hand), hitResult) {

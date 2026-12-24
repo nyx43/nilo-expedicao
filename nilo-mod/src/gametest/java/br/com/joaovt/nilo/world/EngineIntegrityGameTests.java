@@ -696,6 +696,36 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
         test.succeed();
     }
 
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_perm_clicked_block", timeoutTicks = 120)
+    public void engineItemUseRefusesProtectedClickedBlockEvenWithOpenAdjacentBlock(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var log = new BlockPos(6, 1, 5);
+        var absLog = test.absolutePos(log);
+        test.setBlock(log, Blocks.OAK_LOG);
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask()),
+                "Iniciar ordem com dono autorizado");
+        nilo.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.STONE_AXE));
+        var interaction = nilo.getInteractionManager();
+        var normalGuard = interaction.getPlaceGuard();
+        interaction.setPlaceGuard(pos -> !pos.equals(absLog) && normalGuard.test(pos));
+        var hit = new BlockHitResult(Vec3.atCenterOf(absLog).add(0, 0.5, 0), Direction.UP, absLog, false);
+        test.assertFalse(interaction.interactBlock(nilo, test.getLevel(),
+                        nilo.getMainHandItem(), InteractionHand.MAIN_HAND, hit).consumesAction(),
+                "Uso do machado deve respeitar proteção no bloco clicado");
+        test.assertBlockPresent(Blocks.OAK_LOG, log);
+        test.assertTrue(nilo.getMainHandItem().getDamageValue() == 0, "Machado não é gasto na tentativa recusada");
+
+        interaction.setPlaceGuard(normalGuard);
+        test.assertTrue(interaction.interactBlock(nilo, test.getLevel(),
+                        nilo.getMainHandItem(), InteractionHand.MAIN_HAND, hit).consumesAction(),
+                "Uso autorizado chega à ação de descascar o tronco");
+        test.assertBlockPresent(Blocks.STRIPPED_OAK_LOG, log);
+        nilo.cancelOrder(owner);
+        test.succeed();
+    }
+
     private static int countEventBusSubscribers() {
         try {
             Field topicsField = EventBus.class.getDeclaredField("topics");
