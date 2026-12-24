@@ -20,6 +20,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.GameMasterBlock;
 
 /** Ponte entre o ciclo de vida do NiloEntity e o motor PlayerEngine (offline, sem nuvem). */
@@ -124,14 +125,18 @@ final class EngineTask implements CompanionTask {
 
     private boolean canEngineBreak(BlockPos pos) {
         ServerPlayer actor = currentPermissions;
-        if (actor == null || !(nilo.level() instanceof ServerLevel level) || !canModify(level, actor, pos)) return false;
+        if (actor == null || !(nilo.level() instanceof ServerLevel level) || !canModifyForDrops(level, actor, pos)) return false;
         var state = level.getBlockState(pos);
         if (state.isAir() || state.hasBlockEntity() || state.getBlock() instanceof GameMasterBlock
                 || state.getDestroySpeed(level, pos) < 0.0F) return false;
         return canRemoveSupport(level, pos)
                 && nilo.breakHooks.allowed(level, actor, pos, state)
-                && actor == currentPermissions && canModify(level, actor, pos)
+                && actor == currentPermissions && canModifyForDrops(level, actor, pos)
                 && level.getBlockState(pos) == state && canRemoveSupport(level, pos);
+    }
+
+    private boolean canModifyForDrops(ServerLevel level, ServerPlayer actor, BlockPos pos) {
+        return canModify(level, actor, pos) && level.getGameRules().getBoolean(GameRules.RULE_DOBLOCKDROPS);
     }
 
     private boolean canModify(ServerLevel level, ServerPlayer actor, BlockPos pos) {

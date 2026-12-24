@@ -34,6 +34,7 @@ import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Enemy;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.FurnaceBlockEntity;
 import net.minecraft.world.phys.AABB;
@@ -630,8 +631,20 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
         test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask()),
                 "Iniciar ordem com dono autorizado");
 
-        PlayerBlockBreakEvents.BEFORE.register((level, player, pos, state, entity) -> {
-            if (level == test.getLevel() && pos.equals(absOre)) player.getAbilities().mayBuild = false;
+        var level = test.getLevel();
+        var blockDrops = level.getGameRules().getRule(GameRules.RULE_DOBLOCKDROPS);
+        boolean previousDropsRule = blockDrops.get();
+        try {
+            blockDrops.set(false, level.getServer());
+            test.assertFalse(interaction.tryBreakBlock(absOre), "Recusar quebra sem drops pela regra do mundo");
+            test.assertBlockPresent(Blocks.IRON_ORE, ore);
+        } finally {
+            blockDrops.set(previousDropsRule, level.getServer());
+        }
+
+        var ownerId = owner.getUUID();
+        PlayerBlockBreakEvents.BEFORE.register((world, player, pos, state, entity) -> {
+            if (player.getUUID().equals(ownerId) && pos.equals(absOre)) player.getAbilities().mayBuild = false;
             return true;
         });
         test.assertFalse(interaction.tryBreakBlock(absOre),
