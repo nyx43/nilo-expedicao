@@ -4,7 +4,6 @@ import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.multiversion.item.ItemVer;
 import com.player2.playerengine.tasks.CraftInInventoryTask;
-import com.player2.playerengine.tasks.container.CraftInTableTask;
 import com.player2.playerengine.tasks.container.SmeltInFurnaceTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.tasks.movement.TimeoutWanderTask;
@@ -120,16 +119,15 @@ public class CollectFoodTask extends Task {
             if (calculateReadyFoodScore(this.controller) < this.unitsNeeded) {
                if (this.controller.getItemStorage().getItemCount(Items.WHEAT) >= 3) {
                   this.setDebugState("Crafting bread");
-                  this.currentResourceTask = new CraftInTableTask(
-                     new RecipeTarget(Items.BREAD, 1, CraftingRecipe.newShapedRecipe("bread", new ItemTarget[]{new ItemTarget(Items.WHEAT, 3)}, 1))
-                  );
+                  int target = this.controller.getItemStorage().getItemCount(Items.BREAD) + 1;
+                  this.currentResourceTask = TaskCatalogue.getItemTask(Items.BREAD, target);
                   return this.currentResourceTask;
                }
 
                if (this.controller.getItemStorage().getItemCount(Items.HAY_BLOCK) >= 1) {
                   this.setDebugState("Crafting wheat from hay");
                   this.currentResourceTask = new CraftInInventoryTask(
-                     new RecipeTarget(Items.WHEAT, 9, CraftingRecipe.newShapedRecipe("wheat", new ItemTarget[]{new ItemTarget(Items.HAY_BLOCK, 1)}, 9))
+                     new RecipeTarget(Items.WHEAT, 9, CraftingRecipe.newShapedRecipe("wheat", new Item[][]{{Items.HAY_BLOCK}, null, null, null}, 9))
                   );
                   return this.currentResourceTask;
                }
