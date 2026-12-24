@@ -1,6 +1,5 @@
 package com.player2.playerengine.tasks.container;
 
-import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.tasks.base.Task;
@@ -12,7 +11,6 @@ import java.util.Arrays;
 import java.util.Objects;
 import java.util.stream.Stream;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Vec3i;
 import net.minecraft.world.Container;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.Block;
@@ -62,47 +60,38 @@ public class StoreInContainerTask extends Task {
       if (this.isFinished()) {
          return null;
       } else {
+         if (!this.controller.getWorld().isLoaded(this.containerPos)) {
+            return new GetToBlockTask(this.containerPos);
+         }
+         var container = this.authorizedContainer();
+         if (container == null) return null;
          if (this.getIfNotPresent) {
             for (ItemTarget target : this.toStore) {
-               int needed = target.getTargetCount();
+               int needed = target.getTargetCount() - this.countItem(container, target);
                if (this.controller.getItemStorage().getItemCount(target) < needed) {
-                  this.setDebugState("Collecting " + target + " first.");
-                  return TaskCatalogue.getItemTask(target);
+                  ItemTarget missing = new ItemTarget(target, needed);
+                  this.setDebugState("Collecting " + missing + " first.");
+                  return TaskCatalogue.getItemTask(missing);
                }
             }
          }
 
-         if (!this.controller.getWorld().isLoaded(this.containerPos)
-            || !this.containerPos
-            .closerThan(
-               new Vec3i(
-                  (int)this.controller.getEntity().position().x, (int)this.controller.getEntity().position().y, (int)this.controller.getEntity().position().z
-               ),
-               4.5
-            )) {
+         if (!this.containerPos.closerThan(this.controller.getEntity().blockPosition(), 4.5)) {
             this.setDebugState("Going to container");
             return new GetToBlockTask(this.containerPos);
-         } else if (!this.controller.canAccessContainer(this.containerPos)) {
-            this.accessDenied = true;
-            this.setDebugState("Container access denied.");
-            return null;
-         } else if (!(this.controller.getWorld().getBlockEntity(this.containerPos) instanceof RandomizableContainerBlockEntity container)) {
-            Debug.logWarning("Block at " + this.containerPos + " is not a lootable container. Stopping.");
-            return null;
          } else {
-            RandomizableContainerBlockEntity var19 = container;
-            LivingEntityInventory var20 = ((IInventoryProvider)this.controller.getEntity()).getLivingInventory();
+            LivingEntityInventory inventory = ((IInventoryProvider)this.controller.getEntity()).getLivingInventory();
             this.controller.getItemStorage().containers.WritableCache(this.controller, this.containerPos);
             this.setDebugState("Storing items");
             boolean sawPending = false;
 
             for (ItemTarget targetx : this.toStore) {
-               int currentInContainer = this.countItem(var19, targetx);
+               int currentInContainer = this.countItem(container, targetx);
                if (currentInContainer < targetx.getTargetCount()) {
                   int neededInContainer = targetx.getTargetCount() - currentInContainer;
 
-                  for (int i = 0; i < var20.getContainerSize(); i++) {
-                     ItemStack playerStack = var20.getItem(i);
+                  for (int i = 0; i < inventory.getContainerSize(); i++) {
+                     ItemStack playerStack = inventory.getItem(i);
                      if (!playerStack.isEmpty() && targetx.matches(playerStack.getItem())) {
                         sawPending = true;
                         int toMove = Math.min(neededInContainer, playerStack.getCount());
@@ -111,12 +100,13 @@ public class StoreInContainerTask extends Task {
                         }
                         ItemStack toInsert = playerStack.copy();
                         toInsert.setCount(toMove);
-                        if (this.insertStack(var19, toInsert.copy(), true).getCount() != toInsert.getCount()) {
-                           ItemStack remainder = this.insertStack(var19, toInsert, false);
+                        if (this.insertStack(container, toInsert.copy(), true).getCount() != toInsert.getCount()) {
+                           if (this.authorizedContainer() != container) return null;
+                           ItemStack remainder = this.insertStack(container, toInsert, false);
                            int moved = toMove - remainder.getCount();
                            if (moved > 0) {
                               playerStack.shrink(moved);
-                              var20.setItem(i, playerStack);
+                              inventory.setItem(i, playerStack);
                               this.movedTotal += moved;
                               container.setChanged();
                               this.controller.getItemStorage().registerSlotAction();
@@ -145,9 +135,18 @@ public class StoreInContainerTask extends Task {
       if (!this.controller.getWorld().isLoaded(this.containerPos)) {
          return false;
       }
-      return this.controller.getWorld().getBlockEntity(this.containerPos) instanceof Container containerInv
-         ? Arrays.stream(this.toStore).allMatch(target -> this.countItem(containerInv, target) >= target.getTargetCount())
-         : Arrays.stream(this.toStore).allMatch(target -> this.controller.getItemStorage().getItemCount(target) == 0);
+      var container = this.authorizedContainer();
+      return container == null || Arrays.stream(this.toStore)
+         .allMatch(target -> this.countItem(container, target) >= target.getTargetCount());
+   }
+
+   private RandomizableContainerBlockEntity authorizedContainer() {
+      if (this.controller.canAccessContainer(this.containerPos)
+         && this.controller.getWorld().getBlockEntity(this.containerPos) instanceof RandomizableContainerBlockEntity container
+         && !container.isRemoved()) return container;
+      this.accessDenied = true;
+      this.setDebugState("Container access denied.");
+      return null;
    }
 
    @Override

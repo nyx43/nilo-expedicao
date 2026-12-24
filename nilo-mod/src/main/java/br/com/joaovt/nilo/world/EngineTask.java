@@ -159,8 +159,9 @@ final class EngineTask implements CompanionTask {
     }
 
     private boolean canEngineContainer(BlockPos pos) {
-        if (currentPermissions == null) return false;
-        return nilo.home.verified(currentPermissions, pos) != null;
+        return !stopping && currentPermissions != null && nilo.canControl(currentPermissions)
+                && nilo.level() instanceof ServerLevel level && HomeBase.canPlace(level, currentPermissions, pos)
+                && nilo.home.verified(currentPermissions, pos) != null;
     }
 
     @Override
@@ -323,7 +324,7 @@ final class EngineTask implements CompanionTask {
     }
 
     void syncFromEngine() {
-        copyEngineToBag();
+        if (!stopping && nilo.workingOn(this) && nilo.isAlive()) copyEngineToBag();
     }
 
     @Override
@@ -381,10 +382,12 @@ final class EngineTask implements CompanionTask {
         ore.owner(permissions);
         torchRestock.owner(permissions);
         controller.serverTick();
+        if (stopping || !nilo.workingOn(this) || !nilo.isAlive()) return;
         var currentUserTask = controller.getUserTaskChain().getCurrentTask();
         boolean smelting = currentUserTask != null && currentUserTask.thisOrChildSatisfies(
                 task -> task instanceof com.player2.playerengine.tasks.container.SmeltInFurnaceTask);
         lights.tick(permissions, engineBag, smelting);
+        if (stopping || !nilo.workingOn(this) || !nilo.isAlive()) return;
         recordPhaseIfChanged();
         copyEngineToBag();
         if (!finished && controller.getFoodChain().missionFoodExhausted()
@@ -447,6 +450,11 @@ final class EngineTask implements CompanionTask {
     }
 
     private void copyEngineToBag() {
+        // O menu pode ter transferido itens desde o último tick, inclusive antes de cancelar ou morrer.
+        if (nilo.backpackRevision() != lastSyncedRevision) {
+            copyBagToEngine();
+            return;
+        }
         int size = Math.min(bag.getContainerSize(), engineBag.main.size());
         boolean changed = false;
         for (int i = 0; i < size; i++) {

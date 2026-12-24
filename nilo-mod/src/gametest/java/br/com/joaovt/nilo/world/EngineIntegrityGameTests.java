@@ -1,5 +1,7 @@
 package br.com.joaovt.nilo.world;
 
+import static br.com.joaovt.nilo.WoodcutGameTests.command;
+
 import br.com.joaovt.nilo.fabric.NiloMod;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.TaskCatalogue;
@@ -68,6 +70,101 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
             test.assertTrue(inChest == 12 && inBag == 3 && dropped == 0,
                     "Conservação exata: baú=" + inChest + " mochila=" + inBag + " drops=" + dropped);
             test.assertTrue(nilo.orders.note == WorkNote.DELIVERED, "Nota DELIVERED: " + nilo.orders.note);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_menu_cancel")
+    public void menuTransfersSurviveSameTickCancellation(GameTestHelper test) {
+        checkMenuTransfers(test, false);
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_menu_death")
+    public void menuTransfersSurviveSameTickDeath(GameTestHelper test) {
+        checkMenuTransfers(test, true);
+    }
+
+    private static void checkMenuTransfers(GameTestHelper test, boolean death) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        owner.getInventory().setItem(9, new ItemStack(Items.EMERALD, 7));
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask()), "Iniciar ordem");
+        test.startSequence().thenIdle(3).thenExecute(() -> {
+            test.assertTrue(nilo.openControls(owner), "Abrir mochila durante a ordem");
+            var menu = (NiloMenu) owner.containerMenu;
+            test.assertTrue(menu.quickMoveStack(owner, 0).getCount() == 5, "Retirar diamantes");
+            test.assertTrue(menu.quickMoveStack(owner, NiloMenu.SIZE).getCount() == 7, "Depositar esmeraldas");
+            if (death) nilo.kill();
+            else nilo.cancelOrder(owner);
+            test.assertFalse(nilo.collecting(), "Encerrar a ordem no mesmo tick");
+        }).thenIdle(3).thenExecute(() -> {
+            test.assertTrue(owner.getInventory().countItem(Items.DIAMOND) == 5
+                            && owner.getInventory().countItem(Items.EMERALD) == 0, "Transferência no jogador");
+            test.assertTrue(bag.countItem(Items.DIAMOND) == 0 && bag.countItem(Items.EMERALD) == (death ? 0 : 7),
+                    "Mochila respeita as duas alterações do menu");
+            var inventory = nilo.getLivingInventory();
+            test.assertTrue(inventory.main.stream().noneMatch(s -> s.is(Items.DIAMOND))
+                            && inventory.main.stream().filter(s -> s.is(Items.EMERALD))
+                                    .mapToInt(ItemStack::getCount).sum() == (death ? 0 : 7),
+                    "O motor não restaura a cópia anterior ao menu");
+            test.assertTrue(dropped(test, nilo, Items.DIAMOND) == 0
+                            && dropped(test, nilo, Items.EMERALD) == (death ? 7 : 0),
+                    "Somente a pilha depositada deve cair na morte");
+        }).thenSucceed();
+    }
+
+    private static int dropped(GameTestHelper test, NiloEntity nilo, net.minecraft.world.item.Item item) {
+        return test.getLevel().getEntitiesOfClass(ItemEntity.class,
+                nilo.getBoundingBox().inflate(8), e -> e.getItem().is(item))
+                .stream().mapToInt(e -> e.getItem().getCount()).sum();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_store_existing_stock", timeoutTicks = 160)
+    public void storeCommandCountsExistingStockAndCanRepeat(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var pos = new BlockPos(6, 1, 5);
+        test.setBlock(pos, Blocks.CHEST);
+        var chest = (Container) test.getBlockEntity(pos);
+        chest.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        nilo.home.toggle(owner, test.absolutePos(pos));
+        nilo.backpack().setItem(0, new ItemStack(Items.DIAMOND, 9));
+        var seq = test.startSequence();
+        for (int attempt = 0; attempt < 2; attempt++) {
+            seq.thenExecute(() -> test.assertTrue(command(owner, "motor guardar diamond 12") == 1, "Solicitar 12"))
+                    .thenWaitUntil(() -> {
+                        test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.DELIVERED,
+                                "Entregar o saldo sem encomendar mais diamantes " + nilo.engineStatus());
+                        test.assertTrue(chest.countItem(Items.DIAMOND) == 12 && nilo.backpack().countItem(Items.DIAMOND) == 2
+                                        && owner.getInventory().countItem(Items.DIAMOND) == 0 && dropped(test, nilo, Items.DIAMOND) == 0,
+                                "Conservar os 14 diamantes ao repetir a ordem");
+                    });
+        }
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_store_recheck_stock", timeoutTicks = 120)
+    public void storeCommandRejectsRevokedAccessEvenWhenStockMeetsGoal(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var pos = new BlockPos(6, 1, 5);
+        test.setBlock(pos, Blocks.CHEST);
+        var chest = (Container) test.getBlockEntity(pos);
+        chest.setItem(0, new ItemStack(Items.DIAMOND, 5));
+        nilo.home.toggle(owner, test.absolutePos(pos));
+        nilo.backpack().setItem(0, new ItemStack(Items.DIAMOND, 2));
+        test.assertTrue(command(owner, "motor guardar diamond 5") == 1, "Iniciar com acesso");
+        owner.getAbilities().mayBuild = false;
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.DENIED,
+                    "Recusar antes de consultar o estoque " + nilo.orders.note);
+            test.assertTrue(chest.countItem(Items.DIAMOND) == 5 && nilo.backpack().countItem(Items.DIAMOND) == 2
+                            && owner.getInventory().countItem(Items.DIAMOND) == 0 && dropped(test, nilo, Items.DIAMOND) == 0,
+                    "Recusa preserva todos os itens");
         });
     }
 
