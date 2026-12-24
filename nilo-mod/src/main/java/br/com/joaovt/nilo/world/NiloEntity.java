@@ -570,8 +570,9 @@ public final class NiloEntity extends PathfinderMob
     WoodOrder woodOrder() { return orders.active; }
 
     ServerPlayer engineOwner(ServerLevel level) {
-        if (level.getPlayerByUUID(owner) instanceof ServerPlayer actor) return actor;
-        return level.getServer().getPlayerList().getPlayer(owner);
+        if (level.getPlayerByUUID(owner) instanceof ServerPlayer actor && !actor.isRemoved()) return actor;
+        var actor = level.getServer().getPlayerList().getPlayer(owner);
+        return actor != null && !actor.isRemoved() ? actor : null;
     }
 
     ServerPlayer offlinePermissionContext(ServerLevel level) {
