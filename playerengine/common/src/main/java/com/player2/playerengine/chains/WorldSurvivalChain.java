@@ -6,6 +6,7 @@ import com.player2.playerengine.tasks.InteractWithBlockTask;
 import com.player2.playerengine.tasks.construction.PutOutFireTask;
 import com.player2.playerengine.tasks.movement.EnterNetherPortalTask;
 import com.player2.playerengine.tasks.movement.EscapeFromLavaTask;
+import com.player2.playerengine.tasks.movement.GetOutOfWaterTask;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
 import com.player2.playerengine.tasks.movement.SafeRandomShimmyTask;
 import com.player2.playerengine.tasks.base.TaskRunner;
@@ -52,6 +53,13 @@ public class WorldSurvivalChain extends SingleTaskChain {
          } else if (this.isInFire(mod)) {
             this.setTask(new DoToClosestBlockTask(PutOutFireTask::new, Blocks.FIRE, Blocks.SOUL_FIRE));
             return 100.0F;
+         } else if (this.isDrowningEmergency(mod)) {
+            mod.getInputControls().hold(Input.JUMP);
+            this.wasAvoidingDrowning = true;
+            if (!(this.mainTask instanceof GetOutOfWaterTask)) {
+               this.setTask(new GetOutOfWaterTask());
+            }
+            return 85.0F;
          } else {
             if (mod.getModSettings().shouldExtinguishSelfWithWater()) {
                if ((!(this.mainTask instanceof EscapeFromLavaTask) || !this.isCurrentlyRunning(mod))
@@ -112,12 +120,28 @@ public class WorldSurvivalChain extends SingleTaskChain {
       }
    }
 
+   private boolean isDrowningEmergency(PlayerEngineController mod) {
+      if (!mod.getModSettings().shouldAvoidDrowning()) {
+         return false;
+      }
+      var player = mod.getPlayer();
+      if (!player.isUnderWater() && !player.isInWater()) {
+         return false;
+      }
+      int air = player.getAirSupply();
+      int maxAir = player.getMaxAirSupply();
+      if (this.mainTask instanceof GetOutOfWaterTask && (player.isUnderWater() || air < maxAir - 20)) {
+         return true;
+      }
+      return player.isUnderWater() && air <= Math.min(100, maxAir / 3);
+   }
+
    private void handleDrowning(PlayerEngineController mod) {
       boolean avoidedDrowning = false;
       if (mod.getModSettings().shouldAvoidDrowning()
-         && !mod.getBaritone().getPathingBehavior().isPathing()
          && mod.getPlayer().isInWater()
-         && mod.getPlayer().getAirSupply() < mod.getPlayer().getMaxAirSupply()) {
+         && (mod.getPlayer().getAirSupply() <= 100
+            || (!mod.getBaritone().getPathingBehavior().isPathing() && mod.getPlayer().getAirSupply() < mod.getPlayer().getMaxAirSupply()))) {
          mod.getInputControls().hold(Input.JUMP);
          avoidedDrowning = true;
          this.wasAvoidingDrowning = true;

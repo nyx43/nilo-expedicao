@@ -21,6 +21,9 @@ final class EnchantDiamondKit extends Task {
     static final List<Item> PIECES = List.of(
             Items.DIAMOND_PICKAXE, Items.DIAMOND_SWORD, Items.DIAMOND_AXE, Items.DIAMOND_SHOVEL,
             Items.DIAMOND_HOE, Items.DIAMOND_HELMET, Items.DIAMOND_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_BOOTS);
+    private static final List<Item> PROGRESSIVE_CRAFT_ORDER = List.of(
+            Items.DIAMOND_PICKAXE, Items.DIAMOND_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_HELMET,
+            Items.DIAMOND_BOOTS, Items.DIAMOND_SWORD);
     static final int TABLE_DIAMONDS = 2;
 
     private final NiloEntity nilo;
@@ -100,8 +103,16 @@ final class EnchantDiamondKit extends Task {
         var missing = PIECES.stream().filter(item -> find(nilo, item, false) == null)
                 .map(item -> new ItemTarget(item, 1)).toArray(ItemTarget[]::new);
         if (missing.length > 0 || !hasTable) {
+            int diamondsInBag = storage.getItemCount(Items.DIAMOND);
             int totalDiamonds = remainingDiamondsNeeded(nilo, hasTable);
-            if (storage.getItemCount(Items.DIAMOND) < totalDiamonds) {
+            // Não interrompe no meio de um veio de diamante ao alcance, mas fabrica upgrades aos poucos assim que fecha o veio.
+            if (!hasAdjacentDiamondOre(world)) {
+                Item earlyCraft = nextProgressiveCraft(diamondsInBag);
+                if (earlyCraft != null) {
+                    return TaskCatalogue.getItemTask(earlyCraft, 1);
+                }
+            }
+            if (diamondsInBag < totalDiamonds) {
                 return TaskCatalogue.getItemTask(Items.DIAMOND, totalDiamonds);
             }
         }
@@ -192,6 +203,65 @@ final class EnchantDiamondKit extends Task {
         targetXpLevel = Math.max(targetXpLevel, nextXpGoal);
         collectExperience = TaskCatalogue.getItemTask(Items.COAL, storage.getItemCount(Items.COAL) + 8);
         return collectExperience;
+    }
+
+    private boolean hasAdjacentDiamondOre(net.minecraft.world.level.Level world) {
+        BlockPos origin = nilo.blockPosition();
+        for (BlockPos pos : BlockPos.withinManhattan(origin, 5, 3, 5)) {
+            if (!world.isLoaded(pos)) continue;
+            var state = world.getBlockState(pos);
+            if (state.is(Blocks.DIAMOND_ORE) || state.is(Blocks.DEEPSLATE_DIAMOND_ORE)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private Item nextProgressiveCraft(int diamondsInBag) {
+        if (find(nilo, Items.DIAMOND_PICKAXE, false) == null) {
+            return diamondsInBag >= diamondCost(Items.DIAMOND_PICKAXE) ? Items.DIAMOND_PICKAXE : null;
+        }
+        for (Item item : PROGRESSIVE_CRAFT_ORDER) {
+            if (find(nilo, item, false) == null && diamondsInBag >= diamondCost(item)) {
+                return item;
+            }
+        }
+        return null;
+    }
+
+    List<String> plannedNextSteps() {
+        var steps = new java.util.ArrayList<String>();
+        boolean hasTable = table != null
+                || (controller != null && controller.getItemStorage().getItemCount(Items.ENCHANTING_TABLE) > 0)
+                || nilo.backpack().countItem(Items.ENCHANTING_TABLE) > 0;
+        int remainingDiamonds = remainingDiamondsNeeded(nilo, hasTable);
+        int haveDiamonds = controller != null
+                ? controller.getItemStorage().getItemCount(Items.DIAMOND)
+                : nilo.backpack().countItem(Items.DIAMOND);
+        if (find(nilo, Items.DIAMOND_PICKAXE, false) == null) {
+            steps.add("Fabricar picareta de diamante (3 diamantes)");
+        }
+        long missingArmor = List.of(Items.DIAMOND_CHESTPLATE, Items.DIAMOND_LEGGINGS, Items.DIAMOND_HELMET, Items.DIAMOND_BOOTS)
+                .stream().filter(item -> find(nilo, item, false) == null).count();
+        if (missingArmor > 0) {
+            steps.add("Fabricar e equipar armadura de diamante (" + (4 - missingArmor) + "/4)");
+        }
+        long missingTools = List.of(Items.DIAMOND_SWORD, Items.DIAMOND_AXE, Items.DIAMOND_SHOVEL, Items.DIAMOND_HOE)
+                .stream().filter(item -> find(nilo, item, false) == null).count();
+        if (missingTools > 0) {
+            steps.add("Completar ferramentas de diamante (" + (4 - missingTools) + "/4)");
+        }
+        if (haveDiamonds < remainingDiamonds) {
+            steps.add("Minerar diamantes restantes (" + haveDiamonds + "/" + remainingDiamonds + ")");
+        }
+        if (!hasTable) {
+            steps.add("Obter obsidiana, livro e mesa de encantamento");
+        }
+        long enchanted = completed(nilo);
+        if (enchanted < PIECES.size()) {
+            steps.add("Encantar kit de diamante (" + enchanted + "/9)");
+        }
+        return steps;
     }
 
     @Override protected void onStop(Task interruptTask) {}

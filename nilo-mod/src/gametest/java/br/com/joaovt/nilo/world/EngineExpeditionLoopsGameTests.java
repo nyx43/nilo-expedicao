@@ -19,7 +19,10 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ExperienceOrb;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.monster.Zombie;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.Enchantments;
@@ -112,21 +115,19 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         test.setBlock(8, 1, 5, Blocks.BOOKSHELF);
         test.setBlock(8, 1, 4, Blocks.BOOKSHELF);
         test.setBlock(8, 1, 6, Blocks.BOOKSHELF);
-        // Recursos fora do raio de 3 blocos da mesa de encantamento.
-        for (int z = 3; z <= 7; z++) test.setBlock(15, 1, z, Blocks.LAPIS_ORE);
-        for (int x = 16; x <= 18; x++) {
-            for (int y = 1; y <= 2; y++) {
-                for (int z = 2; z <= 8; z++) test.setBlock(x, y, z, Blocks.COAL_ORE);
-            }
+        // Recursos fora do raio de 3 blocos da mesa de encantamento: carvão à frente, lápis ao lado e orbe em ar livre atrás.
+        for (int y = 1; y <= 2; y++) {
+            for (int z = 3; z <= 7; z++) test.setBlock(15, y, z, Blocks.COAL_ORE);
         }
+        for (int z = 3; z <= 7; z++) test.setBlock(16, 1, z, Blocks.LAPIS_ORE);
         var bag = nilo.backpack();
         int idx = 0;
         for (var piece : EnchantDiamondKit.PIECES) bag.setItem(idx++, new ItemStack(piece));
         bag.setItem(idx, new ItemStack(Items.STONE_PICKAXE));
-        // XP inicial baixo (< nível 3) e 0 lápis forçam sair da mesa; orbe remoto fica em ar livre à frente do veio.
+        // XP inicial baixo (< nível 3) e 0 lápis forçam sair da mesa e minerar carvão e lápis reais antes de retornar.
         test.getLevel().addFreshEntity(new ExperienceOrb(test.getLevel(),
                 nilo.getX(), nilo.getY(), nilo.getZ(), 15));
-        var remoteOrbPos = test.absolutePos(new BlockPos(14, 1, 5));
+        var remoteOrbPos = test.absolutePos(new BlockPos(18, 1, 5));
         test.getLevel().addFreshEntity(new ExperienceOrb(test.getLevel(),
                 remoteOrbPos.getX() + 0.5, remoteOrbPos.getY() + 0.5, remoteOrbPos.getZ() + 0.5, 280));
         var absTable = test.absolutePos(tablePos);
@@ -144,9 +145,9 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
                             + " completed=" + EnchantDiamondKit.completed(nilo)
                             + " note=" + nilo.orders.note
                             + " status=" + nilo.engineStatus());
-            test.assertTrue(BlockPos.betweenClosedStream(15, 1, 3, 15, 1, 7)
+            test.assertTrue(BlockPos.betweenClosedStream(16, 1, 3, 16, 1, 7)
                     .anyMatch(p -> test.getBlockState(p).isAir()), "Minerou minério de lápis real");
-            test.assertTrue(BlockPos.betweenClosedStream(16, 1, 2, 18, 2, 8)
+            test.assertTrue(BlockPos.betweenClosedStream(15, 1, 3, 15, 2, 7)
                     .anyMatch(p -> test.getBlockState(p).isAir()), "Minerou minério de carvão real");
             test.assertTrue(EnchantDiamondKit.completed(nilo) == 9,
                     "Concluir 9/9 encantadas após repor recursos fora da mesa: completed="
@@ -384,6 +385,127 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
                     "Concluir rota sem loop de EngineDig em dy=-1: " + nilo.orders.note + " status=" + nilo.engineStatus());
             test.assertBlockPresent(Blocks.IRON_ORE, belowOre);
             test.assertTrue(nilo.backpack().countItem(Items.RAW_IRON) == 0, "Não tentar quebrar minério abaixo dos pés");
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_cook_and_stock_food", timeoutTicks = 900)
+    public void cooksRawMeatAndKeepsFoodReserveInsteadOfEatingRaw(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        test.setBlock(6, 1, 5, Blocks.FURNACE);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.BEEF, 3));
+        bag.setItem(1, new ItemStack(Items.COAL, 4));
+        nilo.getHungerManager().setFoodLevel(12);
+        nilo.getHungerManager().setSaturationLevel(0.0F);
+        var target = test.absolutePos(new BlockPos(10, 1, 5));
+        test.assertTrue(command(owner, "motor ir " + coords(target)) == 1, "Iniciar tarefa com carne crua na mochila");
+
+        test.succeedWhen(() -> {
+            int cooked = bag.countItem(Items.COOKED_BEEF);
+            int raw = bag.countItem(Items.BEEF);
+            int food = nilo.getHungerManager().getFoodLevel();
+            test.assertTrue(raw == 0 && cooked >= 1 && food > 12,
+                    "Cozinhou toda a carne, comeu assada e guardou reserva: raw=" + raw
+                            + " cooked=" + cooked + " food=" + food + " status=" + nilo.engineStatus());
+            test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
+                    "Retomou e concluiu a rota após cozinhar: " + nilo.orders.note);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_progressive_diamond_gear", timeoutTicks = 700)
+    public void craftsDiamondPickaxeAndChestplateProgressivelyBefore37(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        test.setBlock(6, 1, 5, Blocks.CRAFTING_TABLE);
+        var bag = nilo.backpack();
+        // 11 diamantes (< 37 totais), sem nenhum minério de diamante por perto: deve fabricar picareta (3) e peitoral (8).
+        bag.setItem(0, new ItemStack(Items.DIAMOND, 11));
+        bag.setItem(1, new ItemStack(Items.STICK, 4));
+
+        test.assertTrue(nilo.runAutonomous(owner, AutonomousGather.enchantedKit(nilo)),
+                "Iniciar kit de diamante com 11 diamantes disponíveis");
+        test.succeedWhen(() -> {
+            boolean hasPick = bag.countItem(Items.DIAMOND_PICKAXE) >= 1
+                    || nilo.getLivingInventory().main.stream().anyMatch(s -> s.is(Items.DIAMOND_PICKAXE));
+            boolean equippedChest = nilo.getLivingInventory().armor.stream().anyMatch(s -> s.is(Items.DIAMOND_CHESTPLATE));
+            test.assertTrue(hasPick && equippedChest && nilo.getArmorValue() >= 8,
+                    "Fabricou picareta e equipou peitoral de diamante progressivamente: pick=" + hasPick
+                            + " chest=" + equippedChest + " armor=" + nilo.getArmorValue()
+                            + " status=" + nilo.engineStatus());
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_need_food_resume", timeoutTicks = 240)
+    public void resumesAutonomousMissionAfterNeedFoodWhenCowsAppear(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        nilo.getHungerManager().setFoodLevel(4);
+        nilo.setHealth(5.0F);
+        var engine = new EngineTask(nilo, nilo.backpack(), AutonomousGather.enchantedKit(nilo), 42);
+        nilo.work(engine);
+        nilo.pauseForNeedFood(engine);
+        test.assertTrue(!nilo.collecting() && nilo.hasPausedAutonomous() && nilo.orders.note == WorkNote.NEED_FOOD,
+                "Pausado em NEED_FOOD mantendo missão autônoma");
+
+        var seq = test.startSequence();
+        seq.thenIdle(10);
+        seq.thenExecute(() -> {
+            test.assertTrue(!nilo.collecting() && nilo.hasPausedAutonomous(),
+                    "Permanece pausado enquanto não há comida nem animais");
+            var cowPos = test.absolutePos(new BlockPos(8, 1, 5));
+            Cow cow = EntityType.COW.create(test.getLevel());
+            cow.moveTo(cowPos.getX() + 0.5, cowPos.getY(), cowPos.getZ() + 0.5, 0.0F, 0.0F);
+            test.getLevel().addFreshEntity(cow);
+        });
+        seq.thenWaitUntil(() -> {
+            test.assertTrue(nilo.collecting() && !nilo.hasPausedAutonomous(),
+                    "Retomou missão autônoma automaticamente ao surgirem vacas: note=" + nilo.orders.note);
+            test.assertTrue(nilo.engineHistory().stream().anyMatch(h -> h.contains("retomando")),
+                    "Histórico registrou retomada: " + nilo.engineHistory());
+        });
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_hostile_targets_nilo", timeoutTicks = 160)
+    public void hostileZombieTargetsNiloAutomatically(GameTestHelper test) {
+        floor(test, 13, 13);
+        // Teto opaco para impedir o zumbi de queimar ao sol durante o teste.
+        for (int x = 2; x <= 11; x++) {
+            for (int z = 2; z <= 8; z++) {
+                test.setBlock(x, 4, z, Blocks.STONE);
+            }
+        }
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        Zombie zombie = EntityType.ZOMBIE.create(test.getLevel());
+        var zPos = test.absolutePos(new BlockPos(9, 1, 5));
+        zombie.moveTo(zPos.getX() + 0.5, zPos.getY(), zPos.getZ() + 0.5, 90.0F, 0.0F);
+        test.getLevel().addFreshEntity(zombie);
+
+        test.succeedWhen(() -> {
+            test.assertTrue(zombie.getTarget() == nilo,
+                    "Zumbi hostil natural deve mirar o Nilo automaticamente: target=" + zombie.getTarget());
+        });
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_telemetry_history_route", timeoutTicks = 120)
+    public void telemetryCommandsReportHistoryNextStepsAndToggleRoute(GameTestHelper test) {
+        floor(test, 13, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 5, 1, 5);
+        test.assertTrue(nilo.runAutonomous(owner, AutonomousGather.enchantedKit(nilo)),
+                "Iniciar kit de diamante para testar telemetria");
+        test.succeedWhen(() -> {
+            test.assertTrue(!nilo.engineHistory().isEmpty(), "Histórico populado");
+            test.assertTrue(!nilo.engineNextSteps().isEmpty(), "Próximos passos populados");
+            test.assertTrue(nilo.engineRouteSummary() != null && !nilo.engineRouteSummary().isEmpty(), "Resumo da rota disponível");
+            test.assertTrue(command(owner, "motor historico") == 1, "Comando /nilo motor historico");
+            test.assertTrue(command(owner, "motor rota ligar") == 1, "Comando /nilo motor rota ligar");
+            test.assertTrue(command(owner, "motor rota desligar") == 1, "Comando /nilo motor rota desligar");
         });
     }
 

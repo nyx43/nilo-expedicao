@@ -83,6 +83,12 @@ final class EngineCommands {
                                                 BlockPosArgument.getBlockPos(ctx, "fim"))))))
                 .then(literal("status")
                         .executes(ctx -> status(ctx.getSource().getPlayerOrException())))
+                .then(literal("historico")
+                        .executes(ctx -> history(ctx.getSource().getPlayerOrException())))
+                .then(literal("rota")
+                        .executes(ctx -> route(ctx.getSource().getPlayerOrException(), null))
+                        .then(literal("ligar").executes(ctx -> route(ctx.getSource().getPlayerOrException(), true)))
+                        .then(literal("desligar").executes(ctx -> route(ctx.getSource().getPlayerOrException(), false))))
                 .then(literal("luzes")
                         .executes(ctx -> lights(ctx.getSource().getPlayerOrException(), null))
                         .then(literal("ligar").executes(ctx -> lights(ctx.getSource().getPlayerOrException(), true)))
@@ -229,6 +235,21 @@ final class EngineCommands {
         boolean next = enabled == null ? !nilo.enginePickaxeEconomy : enabled;
         nilo.enginePickaxeEconomy = next;
         owner.sendSystemMessage(Component.translatable(next ? "nilo.engine.economy_on" : "nilo.engine.economy_off"));
+        return 1;
+    }
+
+    private static int history(ServerPlayer owner) {
+        var nilo = NiloBonds.companionOf(owner);
+        if (nilo == null || !nilo.canControl(owner)) return fail(owner, "nilo.not_near");
+        nilo.sendTelemetryChat(owner);
+        return 1;
+    }
+
+    private static int route(ServerPlayer owner, Boolean enabled) {
+        var nilo = NiloBonds.companionOf(owner);
+        if (nilo == null || !nilo.canControl(owner)) return fail(owner, "nilo.not_near");
+        boolean next = nilo.toggleRouteViewer(owner, enabled);
+        owner.sendSystemMessage(Component.translatable(next ? "nilo.engine.route_on" : "nilo.engine.route_off"));
         return 1;
     }
 

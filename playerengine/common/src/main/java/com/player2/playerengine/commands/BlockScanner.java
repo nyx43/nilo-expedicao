@@ -272,7 +272,7 @@ public class BlockScanner {
 
    public void tick() {
       if (!this.disposed && this.mod.getWorld() != null && this.mod.getPlayer() != null) {
-         if (this.snapshotReady && !this.scanning) {
+         if (this.snapshotReady) {
             this.publishSnapshot();
          }
          this.scanCloseBlocks();
@@ -285,7 +285,7 @@ public class BlockScanner {
                Thread thread = new Thread(() -> {
                   try {
                      if (!this.disposed) {
-                        this.rescan(Integer.MAX_VALUE, 16);
+                        this.rescan(Integer.MAX_VALUE, 6);
                      }
                   } catch (Exception var5) {
                      if (!this.disposed && !this.forceStop) {
@@ -359,9 +359,14 @@ public class BlockScanner {
       Queue<BlockScanner.Node> queue = new ArrayDeque<>();
       queue.add(new BlockScanner.Node(playerChunkPos, 0));
       queued.add(playerChunkPos);
+      boolean publishedPriority = false;
 
       while (!queue.isEmpty() && visited.size() < maxCount && !this.forceStop && !this.disposed) {
          BlockScanner.Node node = queue.poll();
+         if (!publishedPriority && node.distance > 2) {
+            publishedPriority = true;
+            this.snapshotReady = true;
+         }
          if (node.distance <= cutOffRadius && !visited.contains(node.pos) && this.mod.getWorld().getChunkSource().hasChunk(node.pos.x, node.pos.z)) {
             visited.add(node.pos);
             boolean isPriorityChunk = this.getChunkDist(node.pos, playerChunkPos) <= 2;

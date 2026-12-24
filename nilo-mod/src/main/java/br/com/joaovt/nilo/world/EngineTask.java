@@ -1,5 +1,7 @@
 package br.com.joaovt.nilo.world;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.Function;
 
 import br.com.joaovt.nilo.core.CompanionBrain.Order;
@@ -7,6 +9,8 @@ import net.minecraft.nbt.CompoundTag;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
+import com.player2.playerengine.automaton.api.pathing.calc.IPath;
+import com.player2.playerengine.automaton.api.utils.BetterBlockPos;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.tasks.base.Task;
 import net.minecraft.core.BlockPos;
@@ -15,6 +19,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.GameMasterBlock;
 
 /** Ponte entre o ciclo de vida do NiloEntity e o motor PlayerEngine (offline, sem nuvem). */
@@ -40,6 +45,7 @@ final class EngineTask implements CompanionTask {
     private boolean stopping;
     private int lastSyncedRevision;
     private int age;
+    private String lastRecordedPhase = "";
 
     EngineTask(ServerPlayer owner, NiloEntity nilo, SimpleContainer bag, Function<ServerPlayer, WorkNote> completion,
                Function<PlayerEngineController, Task> factory) {
@@ -74,6 +80,12 @@ final class EngineTask implements CompanionTask {
         this.ore = new EngineOre(controller, nilo, rootTask instanceof EngineDig);
         this.torchRestock = new EngineTorchRestock(controller, nilo);
         controller.getExtraBaritoneSettings().setPickaxeEconomy(nilo.enginePickaxeEconomy);
+        controller.getBehaviour().addProtectedItems(
+                Items.COOKED_BEEF, Items.COOKED_PORKCHOP, Items.COOKED_MUTTON, Items.COOKED_CHICKEN,
+                Items.COOKED_RABBIT, Items.COOKED_COD, Items.COOKED_SALMON, Items.BREAD, Items.BAKED_POTATO,
+                Items.GOLDEN_CARROT, Items.GOLDEN_APPLE, Items.ENCHANTED_GOLDEN_APPLE, Items.APPLE,
+                Items.CARROT, Items.SWEET_BERRIES, Items.BEEF, Items.PORKCHOP, Items.MUTTON, Items.CHICKEN,
+                Items.RABBIT, Items.COD, Items.SALMON, Items.POTATO);
         controller.getFoodChain().enableMissionSurvival();
         refreshPermissions(owner);
         var interaction = nilo.getInteractionManager();
@@ -178,13 +190,126 @@ final class EngineTask implements CompanionTask {
         return taskName + " (" + state + (autonomous() ? ", autônomo" : "")
                 + ", pos=" + nilo.blockPosition().toShortString()
                 + current
+                + ", rota=" + routeSummary()
                 + ", pathing=" + controller.getBaritone().getPathingBehavior().isPathing()
                 + ", vida=" + (int) Math.ceil(nilo.getHealth())
                 + "/" + (int) Math.ceil(nilo.getMaxHealth())
-                + ", comida=" + nilo.getHungerManager().getFoodLevel() + ", nível XP=" + nilo.experienceLevel()
+                + ", comida=" + nilo.getHungerManager().getFoodLevel()
+                + ", armadura=" + nilo.getArmorValue()
+                + ", nível XP=" + nilo.experienceLevel()
                 + ", luzes=" + (nilo.engineLights ? "ligadas" : "desligadas")
                 + ", minerio=" + (nilo.engineOre ? "ligado" : "desligado")
                 + ", economia=" + (nilo.enginePickaxeEconomy ? "ligada" : "desligada") + ")";
+    }
+
+    String routeSummary() {
+        var pathing = controller.getBaritone().getPathingBehavior();
+        var pathOpt = pathing.getPath();
+        if (pathOpt.isPresent()) {
+            IPath path = pathOpt.get();
+            BetterBlockPos dest = path.getDest();
+            int nodes = path.length();
+            double dist = Math.sqrt(nilo.blockPosition().distSqr(dest));
+            return dest.getX() + ", " + dest.getY() + ", " + dest.getZ()
+                    + " (" + (int) Math.round(dist) + "m, " + nodes + " nós)";
+        }
+        var goal = pathing.getGoal();
+        if (goal != null) {
+            return pathing.isPathing() ? "calculando rota" : "alvo " + goal;
+        }
+        return "sem rota";
+    }
+
+    List<BlockPos> routeNodes() {
+        var pathOpt = controller.getBaritone().getPathingBehavior().getPath();
+        if (pathOpt.isEmpty()) return List.of();
+        List<BetterBlockPos> positions = pathOpt.get().positions();
+        if (positions.isEmpty()) return List.of();
+        BlockPos feet = nilo.blockPosition();
+        int start = 0;
+        double bestDist = Double.MAX_VALUE;
+        int scanLimit = Math.min(positions.size(), 32);
+        for (int i = 0; i < scanLimit; i++) {
+            double d = positions.get(i).distSqr(feet);
+            if (d < bestDist) {
+                bestDist = d;
+                start = i;
+            }
+        }
+        List<BlockPos> result = new ArrayList<>();
+        int end = Math.min(positions.size(), start + 28);
+        for (int i = start; i < end; i++) {
+            BetterBlockPos p = positions.get(i);
+            result.add(new BlockPos(p.x, p.y, p.z));
+        }
+        BetterBlockPos dest = pathOpt.get().getDest();
+        BlockPos destPos = new BlockPos(dest.x, dest.y, dest.z);
+        if (result.isEmpty() || !result.getLast().equals(destPos)) {
+            result.add(destPos);
+        }
+        return result;
+    }
+
+    List<String> nextSteps() {
+        if (rootTask instanceof EnchantDiamondKit kit) {
+            return kit.plannedNextSteps();
+        }
+        List<String> steps = new ArrayList<>();
+        var activeChain = controller.getTaskRunner().getCurrentTaskChain();
+        if (activeChain != null) {
+            for (Task t : activeChain.getTasks()) {
+                String label = summarizeTask(t);
+                if (!label.isEmpty() && !steps.contains(label)) {
+                    steps.add(label);
+                }
+            }
+        }
+        if (steps.isEmpty() && rootTask != null) {
+            steps.add(rootTask.getClass().getSimpleName());
+        }
+        return steps;
+    }
+
+    private void recordPhaseIfChanged() {
+        var activeChain = controller.getTaskRunner().getCurrentTaskChain();
+        if (activeChain == null) return;
+        String chainName = activeChain.getName();
+        var tasks = activeChain.getTasks();
+        String leaf = tasks.isEmpty() ? chainName : summarizeTask(tasks.getLast());
+        String phase = describeMilestone(chainName, leaf);
+        if (phase != null && !phase.equals(lastRecordedPhase)) {
+            lastRecordedPhase = phase;
+            nilo.recordHistory(phase);
+        }
+    }
+
+    private static String summarizeTask(Task task) {
+        if (task == null) return "";
+        String raw = String.valueOf(task);
+        int end = raw.indexOf('>');
+        if (raw.startsWith("<") && end > 1) {
+            raw = raw.substring(1, end);
+        }
+        return raw.length() > 48 ? raw.substring(0, 45) + "..." : raw;
+    }
+
+    private static String describeMilestone(String chainName, String leaf) {
+        String lower = (chainName + " " + leaf).toLowerCase(java.util.Locale.ROOT);
+        if (lower.contains("getoutofwater") || lower.contains("escape")) return "Fugindo de perigo (água/lava)";
+        if (lower.contains("cooking food") || lower.contains("smelting food")) return "Cozinhando alimentos na fornalha";
+        if (lower.contains("collectfood") || lower.contains("collecting and cooking")) return "Buscando e cozinhando comida";
+        if (lower.contains("food chain")) return "Alimentando-se";
+        if (lower.contains("smelt") || lower.contains("furnace")) return "Fundindo minérios na fornalha";
+        if (lower.contains("craft") && lower.contains("diamond")) return "Fabricando equipamento de diamante";
+        if (lower.contains("craft") && lower.contains("pickaxe")) return "Fabricando picareta";
+        if (lower.contains("craft") && lower.contains("table")) return "Fabricando na bancada";
+        if (lower.contains("diamond kit")) return "Encantando peças de diamante";
+        if (lower.contains("forceequipshieldarmor")) return "Equipando armadura/escudo";
+        if (lower.contains("mob defense") || lower.contains("kill")) return "Defendendo-se / combatendo mob";
+        if (lower.contains("tochas")) return "Repondo tochas";
+        if (lower.contains("minério no caminho")) return "Coletando minério exposto no caminho";
+        if (lower.contains("mine and collect")) return "Minerando recursos";
+        return null;
     }
 
     void syncFromEngine() {
@@ -229,6 +354,7 @@ final class EngineTask implements CompanionTask {
                 end(WorkNote.NO_RECIPE);
                 return;
             }
+            nilo.recordHistory("Iniciou: " + rootTask.getClass().getSimpleName());
             controller.runUserTask(rootTask, () -> this.finished = true);
         }
         if (++age > ACTIVE_TICK_LIMIT) {
@@ -249,6 +375,7 @@ final class EngineTask implements CompanionTask {
         boolean smelting = currentUserTask != null && currentUserTask.thisOrChildSatisfies(
                 task -> task instanceof com.player2.playerengine.tasks.container.SmeltInFurnaceTask);
         lights.tick(permissions, engineBag, smelting);
+        recordPhaseIfChanged();
         copyEngineToBag();
         if (!finished && controller.getFoodChain().missionFoodExhausted()
                 && (nilo.getHungerManager().getFoodLevel() <= 6 || nilo.getHealth() <= 6)
@@ -262,9 +389,14 @@ final class EngineTask implements CompanionTask {
     private void end(WorkNote result) {
         if (!nilo.workingOn(this)) return;
         ServerPlayer target = owner;
-        if (autonomous()) nilo.order(Order.STAY);
-        else nilo.returnToOwner();
-        nilo.orders.note = result;
+        if (autonomous() && result == WorkNote.NEED_FOOD) {
+            nilo.pauseForNeedFood(this);
+        } else {
+            if (autonomous()) nilo.order(Order.STAY);
+            else nilo.returnToOwner();
+            nilo.orders.note = result;
+            nilo.recordHistory("Encerrado: " + result.name());
+        }
         if (target != null && target.isAlive()) {
             target.sendSystemMessage(Component.translatable(result.key()));
         }

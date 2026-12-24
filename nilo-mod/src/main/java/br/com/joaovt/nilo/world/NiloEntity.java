@@ -5,6 +5,12 @@ import br.com.joaovt.nilo.core.WorkSettings;
 import br.com.joaovt.nilo.core.WoodOrder;
 import br.com.joaovt.nilo.core.CompanionBrain.Order;
 
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
@@ -18,9 +24,14 @@ import com.player2.playerengine.automaton.api.entity.LivingEntityInteractionMana
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.tasks.base.Task;
 
+import net.minecraft.ChatFormatting;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.game.ClientboundLevelParticlesPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.EntityDataSerializers;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -40,6 +51,14 @@ import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.PathfinderMob;
+import net.minecraft.world.entity.animal.Chicken;
+import net.minecraft.world.entity.animal.Cow;
+import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.entity.animal.Rabbit;
+import net.minecraft.world.entity.animal.Sheep;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.phys.AABB;
+import org.joml.Vector3f;
 import net.minecraft.world.entity.ai.attributes.AttributeSupplier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.ai.control.JumpControl;
@@ -63,10 +82,16 @@ public final class NiloEntity extends PathfinderMob
             SynchedEntityData.defineId(NiloEntity.class, EntityDataSerializers.INT);
     private static final EntityDataAccessor<ItemStack> WORK_TOOL =
             SynchedEntityData.defineId(NiloEntity.class, EntityDataSerializers.ITEM_STACK);
+    private static final int MAX_HISTORY = 16;
+    private static final DustParticleOptions ROUTE_STEP_PARTICLE = new DustParticleOptions(new Vector3f(0.15F, 0.85F, 1.0F), 0.75F);
+    private static final DustParticleOptions ROUTE_DEST_PARTICLE = new DustParticleOptions(new Vector3f(1.0F, 0.82F, 0.2F), 1.15F);
     final BlockBreakHooks breakHooks;
     final WoodOrders wood;
     private CompanionTask task;
     private CompoundTag pendingAutonomous;
+    private CompoundTag pausedAutonomous;
+    private final Deque<String> engineHistory = new ArrayDeque<>();
+    private final Set<UUID> routeViewers = new HashSet<>();
     String lastLocation = "";
     private final WorkChunks workChunks = new WorkChunks();
     private final Travel journeyHome = new Travel();
@@ -236,6 +261,149 @@ public final class NiloEntity extends PathfinderMob
 
     public String engineStatus() {
         return task instanceof EngineTask engineTask ? engineTask.statusSummary() : null;
+    }
+
+    public boolean hasPausedAutonomous() {
+        return pausedAutonomous != null;
+    }
+
+    public List<String> engineHistory() {
+        return List.copyOf(engineHistory);
+    }
+
+    public List<String> engineNextSteps() {
+        if (task instanceof EngineTask engineTask) {
+            return engineTask.nextSteps();
+        }
+        if (pausedAutonomous != null) {
+            List<String> steps = new ArrayList<>();
+            steps.add("Aguardando comida ou animais próximos para retomar (" + orders.note.name() + ")");
+            var mission = AutonomousGather.load(pausedAutonomous, this);
+            if (mission != null && mission.enchantDiamondKit()) {
+                steps.addAll(new EnchantDiamondKit(this).plannedNextSteps());
+            }
+            return steps;
+        }
+        return List.of();
+    }
+
+    public String engineRouteSummary() {
+        return task instanceof EngineTask engineTask ? engineTask.routeSummary() : "sem rota";
+    }
+
+    public List<BlockPos> engineRouteNodes() {
+        return task instanceof EngineTask engineTask ? engineTask.routeNodes() : List.of();
+    }
+
+    void recordHistory(String event) {
+        if (event == null || event.isBlank()) return;
+        if (!engineHistory.isEmpty() && engineHistory.peekLast().endsWith("] " + event)) return;
+        int sec = Math.max(0, tickCount / 20);
+        String stamp = String.format("[%02d:%02d] %s", sec / 60, sec % 60, event);
+        engineHistory.addLast(stamp);
+        while (engineHistory.size() > MAX_HISTORY) engineHistory.removeFirst();
+    }
+
+    public boolean toggleRouteViewer(ServerPlayer viewer, Boolean enabled) {
+        UUID id = viewer.getUUID();
+        boolean next = enabled == null ? !routeViewers.contains(id) : enabled;
+        if (next) routeViewers.add(id);
+        else routeViewers.remove(id);
+        return next;
+    }
+
+    public void sendTelemetryChat(ServerPlayer viewer) {
+        int hp = (int) Math.ceil(getHealth());
+        int maxHp = (int) Math.ceil(getMaxHealth());
+        int food = engineHunger.getFoodLevel();
+        int airPct = getMaxAirSupply() <= 0 ? 100 : Math.clamp((getAirSupply() * 100) / getMaxAirSupply(), 0, 100);
+        viewer.sendSystemMessage(Component.literal("══ Nilo • Painel ao vivo ══").withStyle(ChatFormatting.GOLD));
+        viewer.sendSystemMessage(Component.literal(
+                "Vida: " + hp + "/" + maxHp
+                        + "  |  Fome: " + food + "/20"
+                        + "  |  Armadura: " + getArmorValue()
+                        + "  |  Ar: " + airPct + "%"
+                        + "  |  XP: nv " + experienceLevel())
+                .withStyle(ChatFormatting.YELLOW));
+        viewer.sendSystemMessage(Component.literal("Posição: " + blockPosition().toShortString()
+                + "  |  Rota: " + engineRouteSummary()
+                + "  |  Rota 3D: " + (routeViewers.contains(viewer.getUUID()) ? "ligada" : "desligada"))
+                .withStyle(ChatFormatting.AQUA));
+        var hist = engineHistory();
+        viewer.sendSystemMessage(Component.literal("Histórico recente (" + hist.size() + "):").withStyle(ChatFormatting.GREEN));
+        if (hist.isEmpty()) {
+            viewer.sendSystemMessage(Component.literal("  (sem marcos registrados ainda)").withStyle(ChatFormatting.GRAY));
+        } else {
+            int from = Math.max(0, hist.size() - 8);
+            for (int i = from; i < hist.size(); i++) {
+                viewer.sendSystemMessage(Component.literal("  • " + hist.get(i)).withStyle(ChatFormatting.GRAY));
+            }
+        }
+        var next = engineNextSteps();
+        viewer.sendSystemMessage(Component.literal("Próximos passos:").withStyle(ChatFormatting.LIGHT_PURPLE));
+        if (next.isEmpty()) {
+            viewer.sendSystemMessage(Component.literal("  (nenhum objetivo pendente)").withStyle(ChatFormatting.GRAY));
+        } else {
+            int limit = Math.min(next.size(), 5);
+            for (int i = 0; i < limit; i++) {
+                viewer.sendSystemMessage(Component.literal("  " + (i + 1) + ". " + next.get(i)).withStyle(ChatFormatting.WHITE));
+            }
+        }
+    }
+
+    void pauseForNeedFood(EngineTask engine) {
+        pausedAutonomous = engine.saveAutonomous();
+        stopWork();
+        brain.order(Order.STAY);
+        orders.note = WorkNote.NEED_FOOD;
+        recordHistory("Pausado: sem comida (aguardando comida/animais para retomar)");
+    }
+
+    private boolean hasRecoverableFood(ServerLevel level) {
+        if (engineHunger.getFoodLevel() >= 14 && getHealth() > 8.0F) return true;
+        for (int i = 0; i < backpack.getContainerSize(); i++) {
+            if (isEdibleRecoveryFood(backpack.getItem(i))) return true;
+        }
+        AABB itemBox = new AABB(blockPosition()).inflate(24.0);
+        for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, itemBox, Entity::isAlive)) {
+            if (isEdibleRecoveryFood(item.getItem())) return true;
+        }
+        AABB animalBox = new AABB(blockPosition()).inflate(32.0);
+        return !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, animalBox, entity ->
+                entity.isAlive() && !entity.isBaby()
+                        && (entity instanceof Cow || entity instanceof Pig || entity instanceof Sheep
+                        || entity instanceof Chicken || entity instanceof Rabbit)).isEmpty();
+    }
+
+    private static boolean isEdibleRecoveryFood(ItemStack stack) {
+        return !stack.isEmpty()
+                && stack.has(DataComponents.FOOD)
+                && !stack.is(Items.ROTTEN_FLESH)
+                && !stack.is(Items.SPIDER_EYE)
+                && !stack.is(Items.PUFFERFISH)
+                && !stack.is(Items.POISONOUS_POTATO);
+    }
+
+    private void sendRouteParticles(ServerLevel level) {
+        if (routeViewers.isEmpty()) return;
+        List<BlockPos> nodes = engineRouteNodes();
+        if (nodes.isEmpty()) return;
+        var server = level.getServer();
+        routeViewers.removeIf(uuid -> {
+            ServerPlayer viewer = server.getPlayerList().getPlayer(uuid);
+            if (viewer == null || !viewer.isAlive()) return true;
+            if (viewer.level() != level) return false;
+            int last = nodes.size() - 1;
+            for (int i = 0; i < nodes.size(); i++) {
+                BlockPos p = nodes.get(i);
+                var particle = i == last ? ROUTE_DEST_PARTICLE : ROUTE_STEP_PARTICLE;
+                viewer.connection.send(new ClientboundLevelParticlesPacket(
+                        particle, false,
+                        p.getX() + 0.5, p.getY() + 0.25, p.getZ() + 0.5,
+                        0.0F, 0.0F, 0.0F, 0.0F, 1));
+            }
+            return false;
+        });
     }
     int gathered() { return task == null ? 0 : task.gathered(); }
     int goal() { return task == null ? 0 : task.goal(); }
@@ -427,6 +595,7 @@ public final class NiloEntity extends PathfinderMob
 
     void work(CompanionTask next) {
         clearWork();
+        pausedAutonomous = null;
         orders.resumeOnLogin = false;
         brain.order(Order.FOLLOW);
         preview = null;
@@ -476,6 +645,7 @@ public final class NiloEntity extends PathfinderMob
 
     void order(Order next) {
         if (collecting()) orders.note = WorkNote.PAUSED;
+        pausedAutonomous = null;
         orders.resumeOnLogin = false;
         stopWork();
         brain.order(next);
@@ -508,6 +678,17 @@ public final class NiloEntity extends PathfinderMob
                 work(new EngineTask(this, backpack, mission, saved.getInt("ActiveTicks")));
             }
         }
+        if (!level().isClientSide && isAlive() && !isDeadOrDying() && !collecting() && owner != null
+                && pausedAutonomous != null && orders.note == WorkNote.NEED_FOOD && tickCount % 40 == 0
+                && level() instanceof ServerLevel serverLevel && hasRecoverableFood(serverLevel)) {
+            var saved = pausedAutonomous;
+            pausedAutonomous = null;
+            var mission = AutonomousGather.load(saved, this);
+            if (mission != null) {
+                recordHistory("Comida/animais disponíveis — retomando missão");
+                work(new EngineTask(this, backpack, mission, saved.getInt("ActiveTicks")));
+            }
+        }
         if (!level().isClientSide && isAlive() && !isDeadOrDying() && owner != null && level() instanceof ServerLevel serverLevel
                 && task instanceof EngineTask engineTask) {
             engineInteraction.update();
@@ -516,6 +697,7 @@ public final class NiloEntity extends PathfinderMob
             if (tickCount % 10 == 0) NiloBonds.of(serverLevel.getServer()).track(owner, this);
             workChunks.follow(serverLevel, this);
             engineTask.tick(serverLevel.getPlayerByUUID(owner) instanceof ServerPlayer actor ? actor : null);
+            if (tickCount % 10 == 0) sendRouteParticles(serverLevel);
             if (task instanceof EngineTask activeEngine) {
                 if (activeEngine.suspended()) {
                     setSpeed(0.0F);
@@ -527,6 +709,9 @@ public final class NiloEntity extends PathfinderMob
                     this.zza = forward;
                 }
             }
+        }
+        if (!level().isClientSide && level() instanceof ServerLevel serverLevel) {
+            NiloAmbientSpawns.tick(serverLevel, this);
         }
         super.tick();
         if (!level().isClientSide) {
@@ -659,8 +844,13 @@ public final class NiloEntity extends PathfinderMob
                 var state = journeyHome.toward(level, this, player.blockPosition(), 3);
                 if (state == Travel.Result.WALKING) return;
                 if (state == Travel.Result.BLOCKED) {
+                    WorkNote completedNote = orders.note;
                     order(Order.STAY);
-                    orders.note = WorkNote.BLOCKED;
+                    if (completedNote == WorkNote.IDLE || completedNote == WorkNote.PAUSED || completedNote == WorkNote.BLOCKED) {
+                        orders.note = WorkNote.BLOCKED;
+                    } else {
+                        orders.note = completedNote;
+                    }
                     player.sendSystemMessage(Component.translatable("nilo.blocked"));
                     return;
                 }
@@ -683,8 +873,10 @@ public final class NiloEntity extends PathfinderMob
             case BLOCKED -> {
                 rejoining = false;
                 getNavigation().stop();
-                if (orders.note != WorkNote.BLOCKED) player.sendSystemMessage(Component.translatable("nilo.blocked"));
-                orders.note = WorkNote.BLOCKED;
+                if (orders.note == WorkNote.IDLE || orders.note == WorkNote.PAUSED) {
+                    player.sendSystemMessage(Component.translatable("nilo.blocked"));
+                    orders.note = WorkNote.BLOCKED;
+                }
             }
             case WALK, RUN -> {
                 if (!getNavigation().moveTo(player, 1.0)) getNavigation().stop();
@@ -724,6 +916,7 @@ public final class NiloEntity extends PathfinderMob
     @Override
     public void die(DamageSource source) {
         if (!level().isClientSide) {
+            pausedAutonomous = null;
             stopWork();
         }
         super.die(source);
@@ -776,6 +969,9 @@ public final class NiloEntity extends PathfinderMob
         } else if (pendingAutonomous != null) {
             tag.put("NiloAutonomous", pendingAutonomous.copy());
         }
+        if (pausedAutonomous != null) {
+            tag.put("NiloPausedAutonomous", pausedAutonomous.copy());
+        }
         if (garden != null && garden.level() == level()) {
             tag.putLong("NiloGarden", garden.center().asLong());
             tag.putString("NiloGardenWorld", level().dimension().location().toString());
@@ -813,6 +1009,8 @@ public final class NiloEntity extends PathfinderMob
         orders.load(tag);
         var mission = tag.getCompound("NiloAutonomous");
         if (owner != null && AutonomousGather.load(mission, this) != null) pendingAutonomous = mission.copy();
+        var pausedMission = tag.getCompound("NiloPausedAutonomous");
+        if (owner != null && AutonomousGather.load(pausedMission, this) != null) pausedAutonomous = pausedMission.copy();
         heat = Math.clamp(tag.getInt("NiloFuel"), 0, 32000);
         nextMeal = Math.clamp(tag.getInt("NiloMealCooldown"), 0, 200);
         backpack.clearContent();

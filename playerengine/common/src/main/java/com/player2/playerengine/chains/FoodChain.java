@@ -28,10 +28,12 @@ public class FoodChain extends SingleTaskChain {
    private boolean isTryingToEat = false;
    private boolean requestFillup = false;
    private boolean needsToCollectFood = false;
+   private static final int MISSION_FOOD_TARGET = 20;
    private boolean missionSurvival;
    private int foodSearchUntil;
    private int nextFoodSearch;
    private BlockPos foodSearchStart;
+   private int foodScoreAtSearchStart;
    private int emptyFoodSearches;
    private boolean foodExhausted;
    private Optional<Item> cachedPerfectFood = Optional.empty();
@@ -90,33 +92,43 @@ public class FoodChain extends SingleTaskChain {
       return this.foodExhausted;
    }
 
-   private boolean searchMissionFood(int foodScore) {
+   private boolean searchMissionFood(int foodScore, int readyFoodScore, boolean rawFoodPresent) {
       var entity = this.controller.getEntity();
       int tick = entity.tickCount;
       int hunger = this.controller.getBaritone().getEntityContext().hungerManager().getFoodLevel();
-      if (foodScore > 0 || hunger >= 16) {
+      if ((readyFoodScore >= MISSION_FOOD_TARGET && !rawFoodPresent)
+         || (hunger >= 15 && !rawFoodPresent && readyFoodScore >= 5)) {
          this.foodSearchStart = null;
          this.emptyFoodSearches = 0;
          this.foodExhausted = false;
          return false;
       }
       if (this.foodSearchStart != null) {
-         if (tick < this.foodSearchUntil && this.foodSearchStart.closerThan(entity.blockPosition(), 64)) {
+         if (tick < this.foodSearchUntil && this.foodSearchStart.closerThan(entity.blockPosition(), 80)) {
             return true;
          }
          this.foodSearchStart = null;
-         this.emptyFoodSearches++;
-         if (this.emptyFoodSearches >= 2) {
-            this.foodExhausted = true;
-            this.nextFoodSearch = tick + 600;
-         } else {
+         if (foodScore > this.foodScoreAtSearchStart || readyFoodScore > 0) {
+            this.emptyFoodSearches = 0;
+            this.foodExhausted = false;
             this.nextFoodSearch = tick + 100;
+         } else {
+            this.emptyFoodSearches++;
+            if (this.emptyFoodSearches >= 2) {
+               this.foodExhausted = true;
+               this.nextFoodSearch = tick + 600;
+            } else {
+               this.nextFoodSearch = tick + 100;
+            }
          }
          return false;
       }
-      if ((hunger <= 12 || entity.getHealth() <= 6 && hunger <= 16) && tick >= this.nextFoodSearch) {
+      boolean needReserve = readyFoodScore < 8 && (hunger <= 14 || entity.getHealth() <= 10.0F);
+      boolean shouldCookRaw = rawFoodPresent && readyFoodScore < MISSION_FOOD_TARGET && hunger <= 16;
+      if ((needReserve || shouldCookRaw) && tick >= this.nextFoodSearch) {
          this.foodSearchStart = entity.blockPosition();
-         this.foodSearchUntil = tick + 1200;
+         this.foodScoreAtSearchStart = foodScore;
+         this.foodSearchUntil = tick + 1600;
          return true;
       }
       return false;
@@ -156,15 +168,29 @@ public class FoodChain extends SingleTaskChain {
                   this.requestFillup = false;
                }
 
-               if (hasFood && (this.needsToEat() || this.requestFillup) && this.cachedPerfectFood.isPresent()) {
+               int readyFoodScore = CollectFoodTask.calculateReadyFoodScore(this.controller);
+               boolean rawFoodPresent = CollectFoodTask.hasCookableRawFood(this.controller);
+               boolean cookingBatch = this.mainTask instanceof CollectFoodTask collectTask && collectTask.isCooking();
+               boolean searchingFood = this.missionSurvival && (cookingBatch || this.searchMissionFood(foodScore, readyFoodScore, rawFoodPresent));
+               int currentHunger = this.controller.getBaritone().getEntityContext().hungerManager().getFoodLevel();
+               boolean emergencyRaw = currentHunger <= 4 || this.controller.getEntity().getHealth() <= 4.0F;
+               boolean holdForCooking = (cookingBatch && !emergencyRaw)
+                  || (searchingFood
+                     && this.cachedPerfectFood.isPresent()
+                     && CollectFoodTask.isRawMeatOrPotato(this.cachedPerfectFood.get())
+                     && !emergencyRaw);
+
+               if (hasFood && !holdForCooking && (this.needsToEat() || this.requestFillup) && this.cachedPerfectFood.isPresent()) {
                   this.startEat(this.controller, this.cachedPerfectFood.get());
                } else {
                   this.stopEat(this.controller);
                }
 
                if (this.missionSurvival) {
-                  if (this.searchMissionFood(foodScore)) {
-                     this.setTask(new CollectFoodTask(12));
+                  if (searchingFood) {
+                     if (!(this.mainTask instanceof CollectFoodTask)) {
+                        this.setTask(new CollectFoodTask(MISSION_FOOD_TARGET));
+                     }
                      return 55.0F;
                   }
                   this.setTask(null);
@@ -260,6 +286,10 @@ public class FoodChain extends SingleTaskChain {
                float score = gainedSaturation * 2.0F - hungerWasted;
                if (stack.is(Items.ROTTEN_FLESH)) {
                   score -= 100.0F;
+               } else if (stack.is(Items.CHICKEN)) {
+                  score -= 200.0F;
+               } else if (CollectFoodTask.isRawMeatOrPotato(stack.getItem())) {
+                  score -= 40.0F;
                }
 
                if (score > bestFoodScore) {

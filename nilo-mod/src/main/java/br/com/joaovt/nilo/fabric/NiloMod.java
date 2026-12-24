@@ -1,5 +1,6 @@
 package br.com.joaovt.nilo.fabric;
 
+import br.com.joaovt.nilo.world.HostileTargeting;
 import br.com.joaovt.nilo.world.NiloBonds;
 import br.com.joaovt.nilo.world.NiloCommands;
 import br.com.joaovt.nilo.world.NiloEntity;
@@ -52,6 +53,7 @@ public final class NiloMod implements ModInitializer {
                 ResourceLocation.withDefaultNamespace("tools_and_utilities"))).register(entries -> entries.accept(WHISTLE));
         ServerEntityEvents.ENTITY_LOAD.register((entity, level) -> {
             if (entity instanceof NiloEntity nilo) nilo.updateBond(level);
+            else HostileTargeting.attach(entity);
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
             if (entity instanceof NiloEntity nilo) nilo.updateBond(level);

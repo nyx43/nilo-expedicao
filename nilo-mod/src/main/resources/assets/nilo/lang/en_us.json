@@ -283,6 +283,8 @@
   "nilo.engine.ore_off": "Opportunistic ore collection disabled.",
   "nilo.engine.economy_on": "Pickaxe economy enabled.",
   "nilo.engine.economy_off": "Pickaxe economy disabled.",
+  "nilo.engine.route_on": "3D route visualization enabled.",
+  "nilo.engine.route_off": "3D route visualization disabled.",
   "nilo.engine.area_started": "Excavation started • %s blocks",
   "nilo.engine.area_complete": "Excavation complete • %s blocks",
   "nilo.engine.area_partial": "Excavation partial • %s of %s blocks",

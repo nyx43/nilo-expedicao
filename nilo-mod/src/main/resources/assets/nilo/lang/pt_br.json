@@ -283,6 +283,8 @@
   "nilo.engine.ore_off": "Coleta oportunista de minérios desligada.",
   "nilo.engine.economy_on": "Economia de picaretas ligada.",
   "nilo.engine.economy_off": "Economia de picaretas desligada.",
+  "nilo.engine.route_on": "Visualização da rota 3D ligada.",
+  "nilo.engine.route_off": "Visualização da rota 3D desligada.",
   "nilo.engine.area_started": "Escavação iniciada • %s blocos",
   "nilo.engine.area_complete": "Escavação concluída • %s blocos",
   "nilo.engine.area_partial": "Escavação parcial • %s de %s blocos",

@@ -5,7 +5,7 @@ import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.multiversion.item.ItemVer;
 import com.player2.playerengine.tasks.CraftInInventoryTask;
 import com.player2.playerengine.tasks.container.CraftInTableTask;
-import com.player2.playerengine.tasks.container.SmeltInSmokerTask;
+import com.player2.playerengine.tasks.container.SmeltInFurnaceTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
 import com.player2.playerengine.tasks.movement.TimeoutWanderTask;
 import com.player2.playerengine.tasks.base.Task;
@@ -44,7 +44,9 @@ public class CollectFoodTask extends Task {
       new CollectFoodTask.CookableFoodTarget("rabbit", Rabbit.class)
    };
    public static final Item[] ITEMS_TO_PICK_UP = new Item[]{
-      Items.ENCHANTED_GOLDEN_APPLE, Items.GOLDEN_APPLE, Items.GOLDEN_CARROT, Items.BREAD, Items.BAKED_POTATO
+      Items.ENCHANTED_GOLDEN_APPLE, Items.GOLDEN_APPLE, Items.GOLDEN_CARROT, Items.BREAD, Items.BAKED_POTATO,
+      Items.COOKED_BEEF, Items.COOKED_PORKCHOP, Items.COOKED_MUTTON, Items.COOKED_CHICKEN, Items.COOKED_RABBIT,
+      Items.COOKED_COD, Items.COOKED_SALMON, Items.APPLE
    };
    public static final CollectFoodTask.CropTarget[] CROPS = new CollectFoodTask.CropTarget[]{
       new CollectFoodTask.CropTarget(Items.WHEAT, Blocks.WHEAT), new CollectFoodTask.CropTarget(Items.CARROT, Blocks.CARROTS)
@@ -52,6 +54,7 @@ public class CollectFoodTask extends Task {
    private final double unitsNeeded;
    private final TimerGame checkNewOptionsTimer = new TimerGame(10.0);
    private Task currentResourceTask = null;
+   private Task smeltTask = null;
 
    public CollectFoodTask(double unitsNeeded) {
       this.unitsNeeded = unitsNeeded;
@@ -61,18 +64,34 @@ public class CollectFoodTask extends Task {
    protected void onStart() {
       this.controller.getBehaviour().push();
       this.controller.getBehaviour().addProtectedItems(ITEMS_TO_PICK_UP);
-      this.controller.getBehaviour().addProtectedItems(Items.HAY_BLOCK, Items.SWEET_BERRIES);
+      this.controller.getBehaviour().addProtectedItems(
+         Items.HAY_BLOCK, Items.SWEET_BERRIES, Items.CARROT, Items.POTATO,
+         Items.BEEF, Items.PORKCHOP, Items.MUTTON, Items.CHICKEN, Items.RABBIT, Items.COD, Items.SALMON
+      );
+      this.smeltTask = null;
    }
 
    @Override
    protected Task onTick() {
       blackListChickenJockeys(this.controller);
       blacklistPillagerHayBales(this.controller);
+      if (this.smeltTask != null && this.smeltTask.isActive() && !this.smeltTask.isFinished() && !this.smeltTask.stopped()) {
+         this.setDebugState("Cooking food in furnace");
+         return this.smeltTask;
+      }
+      this.smeltTask = null;
       SmeltTarget toSmelt = this.getBestSmeltTarget(this.controller);
       if (toSmelt != null) {
-         this.setDebugState("Smelting food");
-         return new SmeltInSmokerTask(toSmelt);
-      } else {
+         boolean enoughPotential = calculateFoodPotential(this.controller) >= this.unitsNeeded;
+         boolean noMoreNearbyAnimals = this.getBestAnimalToKill(this.controller) == null;
+         int totalRaw = countCookableRawFood(this.controller);
+         if (enoughPotential || totalRaw >= 3 || noMoreNearbyAnimals) {
+            this.setDebugState("Cooking food in furnace");
+            this.smeltTask = new SmeltInFurnaceTask(toSmelt);
+            return this.smeltTask;
+         }
+      }
+      {
          if (this.checkNewOptionsTimer.elapsed()) {
             this.checkNewOptionsTimer.reset();
             this.currentResourceTask = null;
@@ -136,7 +155,8 @@ public class CollectFoodTask extends Task {
                if (bestEntityToKill != null) {
                   this.setDebugState("Killing " + bestEntityToKill.getType().getDescription().getString());
                   Item rawFood = Arrays.stream(COOKABLE_FOODS).filter(c -> c.mobToKill == bestEntityToKill.getClass()).findFirst().get().getRaw();
-                  this.currentResourceTask = new KillAndLootTask(bestEntityToKill.getClass(), new ItemTarget(rawFood, 1));
+                  int targetRaw = this.controller.getItemStorage().getItemCount(rawFood) + 1;
+                  this.currentResourceTask = new KillAndLootTask(bestEntityToKill.getClass(), new ItemTarget(rawFood, targetRaw));
                   return this.currentResourceTask;
                } else if (this.controller.getBlockScanner().anyFound(Blocks.SWEET_BERRY_BUSH)) {
                   this.setDebugState("Collecting sweet berries");
@@ -155,12 +175,17 @@ public class CollectFoodTask extends Task {
 
    @Override
    protected void onStop(Task interruptTask) {
+      this.smeltTask = null;
       this.controller.getBehaviour().pop();
+   }
+
+   public boolean isCooking() {
+      return this.smeltTask != null && this.smeltTask.isActive() && !this.smeltTask.isFinished() && !this.smeltTask.stopped();
    }
 
    @Override
    public boolean isFinished() {
-      return StorageHelper.calculateInventoryFoodScore(this.controller) >= this.unitsNeeded;
+      return calculateReadyFoodScore(this.controller) >= this.unitsNeeded && !hasCookableRawFood(this.controller);
    }
 
    @Override
@@ -170,15 +195,73 @@ public class CollectFoodTask extends Task {
 
    @Override
    protected String toDebugString() {
-      return "Collecting " + this.unitsNeeded + " food units.";
+      return "Collecting and cooking " + (int)this.unitsNeeded + " food units.";
+   }
+
+   public static boolean isRawMeatOrPotato(Item item) {
+      return item == Items.BEEF
+         || item == Items.PORKCHOP
+         || item == Items.MUTTON
+         || item == Items.CHICKEN
+         || item == Items.RABBIT
+         || item == Items.COD
+         || item == Items.SALMON
+         || item == Items.POTATO;
+   }
+
+   public static int countCookableRawFood(PlayerEngineController controller) {
+      int total = 0;
+      for (CollectFoodTask.CookableFoodTarget cookable : COOKABLE_FOODS) {
+         total += controller.getItemStorage().getItemCount(cookable.getRaw());
+      }
+      total += controller.getItemStorage().getItemCount(Items.COD, Items.SALMON, Items.POTATO);
+      return total;
+   }
+
+   public static boolean hasCookableRawFood(PlayerEngineController controller) {
+      return countCookableRawFood(controller) > 0;
+   }
+
+   public static int calculateReadyFoodScore(PlayerEngineController controller) {
+      int result = 0;
+      for (ItemStack stack : controller.getItemStorage().getItemStacksPlayerInventory(true)) {
+         if (ItemVer.isFood(stack)
+            && !isRawMeatOrPotato(stack.getItem())
+            && !stack.is(Items.ROTTEN_FLESH)
+            && !stack.is(Items.SPIDER_EYE)
+            && !stack.is(Items.PUFFERFISH)
+            && !stack.is(Items.POISONOUS_POTATO)) {
+            var comp = ItemVer.getFoodComponent(stack.getItem());
+            if (comp != null) {
+               result += comp.getHunger() * stack.getCount();
+            }
+         }
+      }
+      return result;
    }
 
    private SmeltTarget getBestSmeltTarget(PlayerEngineController controller) {
       for (CollectFoodTask.CookableFoodTarget cookable : COOKABLE_FOODS) {
          int rawCount = controller.getItemStorage().getItemCount(cookable.getRaw());
          if (rawCount > 0) {
-            return new SmeltTarget(new ItemTarget(cookable.getCooked(), rawCount), new ItemTarget(cookable.getRaw(), rawCount));
+            int cookedCount = controller.getItemStorage().getItemCount(cookable.getCooked());
+            return new SmeltTarget(new ItemTarget(cookable.getCooked(), cookedCount + rawCount), new ItemTarget(cookable.getRaw(), rawCount));
          }
+      }
+      int cod = controller.getItemStorage().getItemCount(Items.COD);
+      if (cod > 0) {
+         int cooked = controller.getItemStorage().getItemCount(Items.COOKED_COD);
+         return new SmeltTarget(new ItemTarget(Items.COOKED_COD, cooked + cod), new ItemTarget(Items.COD, cod));
+      }
+      int salmon = controller.getItemStorage().getItemCount(Items.SALMON);
+      if (salmon > 0) {
+         int cooked = controller.getItemStorage().getItemCount(Items.COOKED_SALMON);
+         return new SmeltTarget(new ItemTarget(Items.COOKED_SALMON, cooked + salmon), new ItemTarget(Items.SALMON, salmon));
+      }
+      int potato = controller.getItemStorage().getItemCount(Items.POTATO);
+      if (potato > 0) {
+         int baked = controller.getItemStorage().getItemCount(Items.BAKED_POTATO);
+         return new SmeltTarget(new ItemTarget(Items.BAKED_POTATO, baked + potato), new ItemTarget(Items.POTATO, potato));
       }
 
       return null;
@@ -194,7 +277,8 @@ public class CollectFoodTask extends Task {
             Optional<Entity> nearest = controller.getEntityTracker().getClosestEntity(controller.getEntity().position(), notBaby, cookable.mobToKill);
             if (nearest.isPresent()) {
                double distanceSq = nearest.get().position().distanceToSqr(controller.getEntity().position());
-               if (distanceSq != 0.0) {
+               double verticalDiff = Math.abs(nearest.get().getY() - controller.getEntity().getY());
+               if (distanceSq > 0.0 && distanceSq <= 64.0 * 64.0 && verticalDiff <= 40.0) {
                   double score = cookable.getCookedUnits() / distanceSq;
                   if (score > bestScore) {
                      bestScore = score;
