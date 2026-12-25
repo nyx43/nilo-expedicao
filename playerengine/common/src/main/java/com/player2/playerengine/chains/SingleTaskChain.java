@@ -25,6 +25,10 @@ public abstract class SingleTaskChain extends TaskChain {
       this.lastFinishedWithoutReplacement = false;
    }
 
+   protected void setLastProposedTask(String taskName) {
+      this.lastProposedTask = taskName == null ? "-" : taskName;
+   }
+
    public String getLastProposedTask() {
       return this.lastProposedTask;
    }

@@ -190,6 +190,105 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
 
     @GameTest(template = "nilo_tests:cliff", batch = "nilo_11a_defense_divergence", timeoutTicks = 400)
     public void defenseSelectionRecordsFleeRequestedWhileWallMaintained(GameTestHelper test) {
+        floor(test, 22, 13);
+        for (int x = 1; x <= 20; x++) {
+            for (int z = 1; z <= 11; z++) {
+                test.setBlock(x, 4, z, Blocks.STONE);
+                if (x == 1 || x == 20 || z == 1 || z == 11) {
+                    for (int y = 1; y <= 3; y++) test.setBlock(x, y, z, Blocks.STONE);
+                }
+            }
+        }
+        var owner = player(test);
+        var nilo = companion(test, owner, 9, 1, 5);
+        nilo.setHealth(8.0F);
+        nilo.getHungerManager().setFoodLevel(20);
+        nilo.getHungerManager().setSaturationLevel(0.0F);
+        nilo.defend = true;
+        nilo.backpack().setItem(0, new ItemStack(Items.COBBLESTONE, 32));
+        nilo.backpack().setItem(1, new ItemStack(Items.BREAD, 8));
+        Skeleton skeleton = EntityType.SKELETON.create(test.getLevel());
+        // Distância 9m: > 8m para não disparar retreat_low_hp antes do arco, e <= 12m para observeThreat.
+        var sPos = test.absolutePos(new BlockPos(18, 1, 5));
+        skeleton.moveTo(sPos.getX() + 0.5, sPos.getY(), sPos.getZ() + 0.5, 90.0F, 0.0F);
+        skeleton.setNoAi(true);
+        skeleton.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BOW));
+        skeleton.setItemSlot(net.minecraft.world.entity.EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        skeleton.setTarget(nilo);
+        skeleton.setPersistenceRequired();
+        test.getLevel().addFreshEntity(skeleton);
+        skeleton.startUsingItem(InteractionHand.MAIN_HAND);
+
+        boolean[] started = {false};
+        boolean[] sawWall = {false};
+        boolean[] spawnedCloserHostile = {false};
+        int[] wallEventIndex = {-1};
+        double[] posAtSwitch = new double[3];
+        long[] tickAtSwitch = {-1L};
+        long startBase = test.getLevel().getGameTime();
+        test.succeedWhen(() -> {
+            if (!started[0]) {
+                if (test.getLevel().getGameTime() - startBase < 14) {
+                    test.assertTrue(false, "Aquecendo arco do esqueleto");
+                }
+                started[0] = true;
+                nilo.setHealth(8.0F);
+                nilo.getHungerManager().setFoodLevel(20);
+                nilo.getHungerManager().setSaturationLevel(0.0F);
+                nilo.work(new EngineTask(nilo, nilo.backpack(), AutonomousGather.enchantedKit(nilo), 0));
+            }
+            var ev = nilo.trace.recent(test.getLevel().getGameTime());
+            if (!sawWall[0]) {
+                for (int i = 0; i < ev.size(); i++) {
+                    String line = ev.get(i);
+                    if (line.contains("tipo=defesa_selecao") && line.contains("executada=ProjectileProtectionWallTask")) {
+                        sawWall[0] = true;
+                        wallEventIndex[0] = i;
+                        break;
+                    }
+                }
+            }
+            if (sawWall[0] && !spawnedCloserHostile[0]) {
+                spawnedCloserHostile[0] = true;
+                posAtSwitch[0] = nilo.getX();
+                posAtSwitch[1] = nilo.getY();
+                posAtSwitch[2] = nilo.getZ();
+                tickAtSwitch[0] = test.getLevel().getGameTime();
+                var zombie = EntityType.ZOMBIE.create(test.getLevel());
+                var zPos = nilo.blockPosition().relative(Direction.EAST, 4);
+                zombie.moveTo(zPos.getX() + 0.5, zPos.getY(), zPos.getZ() + 0.5, 90.0F, 0.0F);
+                zombie.setTarget(nilo);
+                zombie.setPersistenceRequired();
+                test.getLevel().addFreshEntity(zombie);
+            }
+            List<String> afterSwitch = wallEventIndex[0] >= 0 && wallEventIndex[0] + 1 <= ev.size()
+                    ? ev.subList(wallEventIndex[0] + 1, ev.size()) : List.of();
+            boolean maintainedByEquality = afterSwitch.stream().anyMatch(e ->
+                    e.contains("tipo=defesa_selecao")
+                            && e.contains("proposta=RunAwayFromHostilesTask")
+                            && e.contains("instalada=ProjectileProtectionWallTask")
+                            && e.contains("selecao=mantida_por_igualdade"));
+            assertShort(test, !maintainedByEquality, nilo,
+                    "Regressão 1.1B: fuga proposta não pode manter ProjectileProtectionWallTask por igualdade");
+            boolean executedFlee = afterSwitch.stream().anyMatch(e ->
+                    e.contains("tipo=defesa_selecao")
+                            && e.contains("proposta=RunAwayFromHostilesTask")
+                            && e.contains("instalada=RunAwayFromHostilesTask")
+                            && e.contains("executada=RunAwayFromHostilesTask"));
+            double moved = spawnedCloserHostile[0]
+                    ? Math.hypot(nilo.getX() - posAtSwitch[0], nilo.getZ() - posAtSwitch[2]) : 0.0;
+            boolean fledPhysically = moved >= 1.5;
+            assertShort(test, sawWall[0] && executedFlee && fledPhysically, nilo,
+                    "1.1B parede→fuga efetiva (wall=" + sawWall[0] + " flee=" + executedFlee
+                            + " moved=" + String.format(java.util.Locale.ROOT, "%.2f", moved) + ")");
+            nilo.trace.dump(nilo, "exemplo-11b-parede-para-fuga");
+            command(owner, "cancelar");
+            cleanDrops(test, 22, 13);
+        });
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11a_defense_control", timeoutTicks = 200)
+    public void defenseSelectionControlRecordsDefeatedProposalWithoutExecution(GameTestHelper test) {
         floor(test, 16, 13);
         for (int x = 1; x <= 14; x++) {
             for (int z = 1; z <= 11; z++) {
@@ -200,27 +299,20 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
             }
         }
         var owner = player(test);
-        var nilo = companion(test, owner, 3, 1, 5);
+        var nilo = companion(test, owner, 5, 1, 5);
         nilo.setHealth(8.0F);
         nilo.defend = true;
-        nilo.backpack().setItem(0, new ItemStack(Items.COBBLESTONE, 32));
-        Skeleton skeleton = EntityType.SKELETON.create(test.getLevel());
-        // Distância 9m: > 8m para não disparar retreat_low_hp antes do arco, e <= 10m para isProjectileClose.
-        var sPos = test.absolutePos(new BlockPos(12, 1, 5));
-        skeleton.moveTo(sPos.getX() + 0.5, sPos.getY(), sPos.getZ() + 0.5, 90.0F, 0.0F);
-        skeleton.setItemInHand(InteractionHand.MAIN_HAND, new ItemStack(Items.BOW));
-        skeleton.setTarget(nilo);
-        skeleton.setPersistenceRequired();
-        test.getLevel().addFreshEntity(skeleton);
+        var zombie = EntityType.ZOMBIE.create(test.getLevel());
+        var zPos = test.absolutePos(new BlockPos(9, 1, 5));
+        zombie.moveTo(zPos.getX() + 0.5, zPos.getY(), zPos.getZ() + 0.5, 90.0F, 0.0F);
+        zombie.setTarget(nilo);
+        zombie.setPersistenceRequired();
+        test.getLevel().addFreshEntity(zombie);
 
-        boolean[] sawWall = {false};
-        boolean[] spawnedCloserHostile = {false};
         nilo.work(new EngineTask(nilo, nilo.backpack(), AutonomousGather.enchantedKit(nilo), 0));
         var runner = findController(nilo).getTaskRunner();
-        boolean[] competing = {false};
-        boolean[] sawLosingProposal = {false};
         var competitor = new com.player2.playerengine.tasks.base.TaskChain(runner) {
-            @Override public boolean isActive() { return competing[0]; }
+            @Override public boolean isActive() { return true; }
             @Override public float getPriority() { return 200; }
             @Override public String getName() { return "Controle de seleção"; }
             @Override protected void onTick() {}
@@ -229,37 +321,12 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
         };
         test.succeedWhen(() -> {
             var ev = nilo.trace.recent(test.getLevel().getGameTime());
-            if (competing[0]) {
-                boolean lost = ev.stream().anyMatch(e -> e.contains("tipo=defesa_selecao")
-                        && e.contains("proposta=RunAwayFromHostilesTask")
-                        && e.contains("selecao=nao_selecionada") && e.contains("executada=-"));
-                test.assertTrue(lost && runner.getCurrentTaskChain() == competitor,
-                        "Registrar proposta derrotada sem execução");
-                competing[0] = false;
-                sawLosingProposal[0] = true;
-            }
-            if (!sawWall[0] && ev.stream().anyMatch(e ->
-                    e.contains("tipo=defesa_selecao") && e.contains("executada=ProjectileProtectionWallTask"))) {
-                sawWall[0] = true;
-            }
-            if (sawWall[0] && !spawnedCloserHostile[0]) {
-                spawnedCloserHostile[0] = true;
-                competing[0] = true;
-                var zombie = EntityType.ZOMBIE.create(test.getLevel());
-                var zPos = test.absolutePos(new BlockPos(7, 1, 5));
-                zombie.moveTo(zPos.getX() + 0.5, zPos.getY(), zPos.getZ() + 0.5, 90.0F, 0.0F);
-                zombie.setTarget(nilo);
-                zombie.setPersistenceRequired();
-                test.getLevel().addFreshEntity(zombie);
-            }
-            boolean sawMaintainedOrFixed = ev.stream().anyMatch(e ->
-                    e.contains("tipo=defesa_selecao")
-                            && e.contains("instalada=ProjectileProtectionWallTask")
-                            && ((e.contains("selecao=mantida_por_igualdade") && e.contains("proposta=RunAwayFromHostilesTask"))
-                            || e.contains("selecao=terminada_sem_substituicao")));
-            assertShort(test, sawWall[0] && sawLosingProposal[0] && sawMaintainedOrFixed, nilo,
-                    "Diagnóstico capturou seleção real de defesa (proposta/instalada/mantida)");
-            nilo.trace.dump(nilo, "exemplo-11a-par3A-defesa");
+            boolean lost = ev.stream().anyMatch(e -> e.contains("tipo=defesa_selecao")
+                    && e.contains("proposta=RunAwayFromHostilesTask")
+                    && e.contains("selecao=nao_selecionada")
+                    && e.contains("executada=-"));
+            assertShort(test, lost && runner.getCurrentTaskChain() == competitor, nilo,
+                    "Controle: proposta derrotada por outra cadeia registra nao_selecionada sem execução");
             command(owner, "cancelar");
             cleanDrops(test, 16, 13);
         });

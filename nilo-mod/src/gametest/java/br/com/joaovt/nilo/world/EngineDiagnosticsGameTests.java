@@ -23,9 +23,10 @@ public final class EngineDiagnosticsGameTests implements FabricGameTest {
     @GameTest(template = "nilo_tests:cliff", batch = "nilo_diag_combat_interrupt", timeoutTicks = 900)
     public void chestplateInterruptedByZombieCombatThenResumes(GameTestHelper test) {
         floor(test, 20, 13);
-        // Sala coberta com paredes para manter o zumbi à sombra e evitar queda da arena suspensa em Y=220 durante a fuga.
+        // Sala coberta com paredes e piso indestrutível para manter o zumbi à sombra e evitar queda da arena suspensa em Y=220 durante a fuga.
         for (int x = 1; x <= 18; x++) {
             for (int z = 1; z <= 11; z++) {
+                test.setBlock(x, 0, z, Blocks.BEDROCK);
                 test.setBlock(x, 4, z, Blocks.STONE);
                 if (x == 1 || x == 18 || z == 1 || z == 11) {
                     for (int y = 1; y <= 3; y++) test.setBlock(x, y, z, Blocks.STONE);

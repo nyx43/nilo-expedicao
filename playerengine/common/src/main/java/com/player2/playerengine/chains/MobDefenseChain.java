@@ -1,31 +1,32 @@
 package com.player2.playerengine.chains;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.util.Debug;
+import com.player2.playerengine.automaton.api.IBaritone;
+import com.player2.playerengine.automaton.api.utils.Rotation;
+import com.player2.playerengine.automaton.api.utils.input.Input;
+import com.player2.playerengine.automaton.behavior.PathingBehavior;
 import com.player2.playerengine.control.KillAura;
-import com.player2.playerengine.multiversion.item.ItemVer;
+import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskChain;
+import com.player2.playerengine.tasks.base.TaskRunner;
 import com.player2.playerengine.tasks.construction.ProjectileProtectionWallTask;
+import com.player2.playerengine.tasks.construction.ProjectileWallPlanner;
 import com.player2.playerengine.tasks.entity.KillEntitiesTask;
 import com.player2.playerengine.tasks.movement.CustomBaritoneGoalTask;
 import com.player2.playerengine.tasks.movement.DodgeProjectilesTask;
 import com.player2.playerengine.tasks.movement.RunAwayFromCreepersTask;
 import com.player2.playerengine.tasks.movement.RunAwayFromHostilesTask;
 import com.player2.playerengine.tasks.speedrun.DragonBreathTracker;
-import com.player2.playerengine.tasks.base.TaskRunner;
+import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.util.baritone.CachedProjectile;
 import com.player2.playerengine.util.helpers.BaritoneHelper;
 import com.player2.playerengine.util.helpers.EntityHelper;
 import com.player2.playerengine.util.helpers.LookHelper;
-import com.player2.playerengine.util.helpers.ProjectileHelper;
 import com.player2.playerengine.util.helpers.ShieldHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
 import com.player2.playerengine.util.slots.PlayerSlot;
 import com.player2.playerengine.util.slots.Slot;
-import com.player2.playerengine.automaton.api.IBaritone;
-import com.player2.playerengine.automaton.api.utils.Rotation;
-import com.player2.playerengine.automaton.api.utils.input.Input;
-import com.player2.playerengine.automaton.behavior.PathingBehavior;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.ConcurrentModificationException;
@@ -57,13 +58,8 @@ import net.minecraft.world.entity.monster.hoglin.Hoglin;
 import net.minecraft.world.entity.monster.piglin.Piglin;
 import net.minecraft.world.entity.monster.piglin.PiglinBrute;
 import net.minecraft.world.entity.monster.warden.Warden;
-import net.minecraft.world.entity.projectile.Arrow;
-import net.minecraft.world.entity.projectile.DragonFireball;
 import net.minecraft.world.entity.projectile.LargeFireball;
-import net.minecraft.world.entity.projectile.SmallFireball;
-import net.minecraft.world.entity.projectile.SpectralArrow;
 import net.minecraft.world.entity.projectile.ThrownPotion;
-import net.minecraft.world.inventory.ClickType;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -72,12 +68,17 @@ import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.phys.Vec3;
 
+/**
+ * Cadeia de defesa com separação local entre observar/propor (getPriority, sem comandos físicos)
+ * e validar/executar/confirmar/atualizar estado (onTick / onTaskFinish / onInterrupt).
+ */
 public class MobDefenseChain extends SingleTaskChain {
    private static final double DANGER_KEEP_DISTANCE = 30.0;
    private static final double CREEPER_KEEP_DISTANCE = 10.0;
    private static final double ARROW_KEEP_DISTANCE_HORIZONTAL = 2.0;
    private static final double ARROW_KEEP_DISTANCE_VERTICAL = 10.0;
    private static final double SAFE_KEEP_DISTANCE = 8.0;
+   private static final int WALL_ABORT_BACKOFF_TICKS = 30;
    private static final List<Class<? extends Entity>> ignoredMobs = List.of(
       Warden.class,
       WitherBoss.class,
@@ -90,6 +91,38 @@ public class MobDefenseChain extends SingleTaskChain {
       Vindicator.class,
       MagmaCube.class
    );
+
+   private enum DefenseAction {
+      NONE,
+      SHIELD_CREEPER,
+      SHIELD_PROJECTILE,
+      WALL_PROJECTILE,
+      DODGE_PROJECTILE,
+      RUN_AWAY_CREEPER,
+      RUN_AWAY_HOSTILES,
+      KILL_HOSTILE,
+      PUT_OUT_FIRE,
+      FORCE_FIELD_ONLY
+   }
+
+   private record DefenseProposal(
+      DefenseAction action,
+      float priority,
+      String trigger,
+      String projectileInfo,
+      String proposedTaskName,
+      Vec3 lookTarget,
+      BlockPos fireBlock,
+      Entity killTarget,
+      boolean runAwayIncludeSkeletons,
+      boolean funky,
+      boolean allowForceField
+   ) {
+      static DefenseProposal none() {
+         return new DefenseProposal(DefenseAction.NONE, Float.NEGATIVE_INFINITY, "-", "-", "-", null, null, null, true, false, false);
+      }
+   }
+
    private boolean shielding = false;
    private final DragonBreathTracker dragonBreathTracker = new DragonBreathTracker();
    private final KillAura killAura = new KillAura();
@@ -103,6 +136,10 @@ public class MobDefenseChain extends SingleTaskChain {
    private float cachedLastPriority;
    private String lastDefenseTrigger = "-";
    private String lastProjectileInfo = "-";
+   private DefenseProposal pendingProposal = DefenseProposal.none();
+   private int wallBackoffUntilTick = -1;
+   private BlockPos wallBackoffPos = null;
+   private String lastWallAbortReason = "-";
 
    public String getLastDefenseTrigger() {
       return this.lastDefenseTrigger;
@@ -110,6 +147,10 @@ public class MobDefenseChain extends SingleTaskChain {
 
    public String getLastProjectileInfo() {
       return this.lastProjectileInfo;
+   }
+
+   public String getLastWallAbortReason() {
+      return this.lastWallAbortReason;
    }
 
    public MobDefenseChain(TaskRunner runner) {
@@ -145,19 +186,373 @@ public class MobDefenseChain extends SingleTaskChain {
       return numberOfProblematicEntities;
    }
 
+   /**
+    * Fase 1 e 2 (Observar -> Propor): avaliação pura de prioridade, sem executar comandos físicos,
+    * sem gastar itens e sem substituir ou encerrar prematuramente a tarefa atual antes da escolha do TaskRunner.
+    */
    @Override
    public float getPriority() {
-      if (!this.controller.getShouldDefendFromHostiles()) {
-         return 0.0F;
+      this.pendingProposal = DefenseProposal.none();
+      this.lastDefenseTrigger = "-";
+      this.lastProjectileInfo = "-";
+      if (!this.controller.getShouldDefendFromHostiles() || !PlayerEngineController.inGame()) {
+         return Float.NEGATIVE_INFINITY;
+      }
+      PlayerEngineController mod = this.controller;
+      if (!mod.getModSettings().isMobDefense() || mod.getWorld().getDifficulty() == Difficulty.PEACEFUL) {
+         return Float.NEGATIVE_INFINITY;
       }
 
-      this.cachedLastPriority = this.getPriorityInner();
-      if (this.getCurrentTask() == null) {
-         this.cachedLastPriority = 0.0F;
-      }
-
-      this.prevHealth = this.controller.getPlayer().getHealth();
+      DefenseProposal proposal = this.observeAndPropose(mod);
+      this.pendingProposal = proposal;
+      this.lastDefenseTrigger = proposal.trigger();
+      this.lastProjectileInfo = proposal.projectileInfo();
+      this.setLastProposedTask(proposal.proposedTaskName());
+      this.cachedLastPriority = proposal.action() == DefenseAction.NONE ? Float.NEGATIVE_INFINITY : proposal.priority();
       return this.cachedLastPriority;
+   }
+
+   private DefenseProposal observeAndPropose(PlayerEngineController mod) {
+      LivingEntity player = mod.getPlayer();
+      if (player == null) {
+         return DefenseProposal.none();
+      }
+      BlockPos fireBlock = this.isInsideFireAndOnFire(mod);
+
+      Optional<Entity> universallyDangerous = this.getUniversallyDangerousMob(mod);
+      boolean retreat = player.getHealth() <= 10.0F
+         && (universallyDangerous.isPresent() || (mod.getFoodChain().missionSurvivalEnabled()
+            && mod.getEntityTracker().getHostiles().stream().anyMatch(mob ->
+               mob.isAlive() && mob.distanceToSqr(mod.getEntity()) < 64
+                  && LookHelper.seesPlayer(mob, player, 8))));
+      if (retreat) {
+         return new DefenseProposal(
+            DefenseAction.RUN_AWAY_HOSTILES, 70.0F, "retreat_low_hp", "-",
+            RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, null, true, false, false
+         );
+      }
+
+      Creeper blowingUp = this.getClosestFusingCreeper(mod);
+      if (blowingUp != null && blowingUp.distanceTo(mod.getEntity()) <= 16.0F) {
+         boolean shouldRunFromCreeper = mod.getFoodChain().needsToEat() && !(player.getHealth() < 9.0F)
+            || !hasShield(mod)
+            || mod.getEntityTracker().entityFound(ThrownPotion.class)
+            || !mod.getBaritone().getPathingBehavior().isSafeToCancel()
+            || !(blowingUp.getSwelling(blowingUp.getSwellDir()) > 0.5);
+         if (shouldRunFromCreeper) {
+            return new DefenseProposal(
+               DefenseAction.RUN_AWAY_CREEPER, 50.0F + blowingUp.getSwelling(1.0F) * 50.0F, "creeper_run", "-",
+               RunAwayFromCreepersTask.class.getSimpleName(), null, fireBlock, null, true, true, false
+            );
+         }
+         return new DefenseProposal(
+            DefenseAction.SHIELD_CREEPER, 65.0F, "creeper_shield", "-",
+            "-", blowingUp.getEyePosition(), fireBlock, null, true, false, false
+         );
+      }
+
+      Optional<ProjectileWallPlanner.ProjectileThreat> projThreatOpt = ProjectileWallPlanner.observeThreat(mod, this.mainTask instanceof ProjectileProtectionWallTask);
+      boolean hasGhastBall = this.hasCloseGhastFireball(mod);
+      if (projThreatOpt.isPresent()) {
+         ProjectileWallPlanner.ProjectileThreat threat = projThreatOpt.get();
+         if (mod.getModSettings().isDodgeProjectiles()
+            && hasShield(mod)
+            && mod.getBaritone().getPathingBehavior().isSafeToCancel()
+            && !mod.getEntityTracker().entityFound(ThrownPotion.class)) {
+            Vec3 aimAt = threat.projectileInFlight() ? threat.origin().add(0.0, 0.3, 0.0) : threat.origin();
+            return new DefenseProposal(
+               DefenseAction.SHIELD_PROJECTILE, 60.0F, "shield_projectile", threat.label(),
+               "-", aimAt, fireBlock, null, true, false, false
+            );
+         }
+      }
+
+      if (mod.getFoodChain().needsToEat()
+         || mod.getMLGBucketChain().isFalling(mod)
+         || !mod.getMLGBucketChain().doneMLG()
+         || mod.getMLGBucketChain().isChorusFruiting()) {
+         if (fireBlock != null) {
+            return new DefenseProposal(DefenseAction.PUT_OUT_FIRE, 60.0F, "put_out_fire", "-", "-", null, fireBlock, null, true, false, false);
+         }
+         return DefenseProposal.none();
+      }
+
+      if (projThreatOpt.isPresent() && player.getHealth() <= 10.0F && !hasShield(mod)) {
+         ProjectileWallPlanner.ProjectileThreat threat = projThreatOpt.get();
+         if (mod.getModSettings().isDodgeProjectiles()) {
+            boolean wallInBackoff = this.isWallInBackoff(player);
+            ProjectileWallPlanner.WallPlan wallPlan = wallInBackoff
+               ? ProjectileWallPlanner.WallPlan.infeasible("backoff_" + this.lastWallAbortReason)
+               : ProjectileWallPlanner.planWall(mod, threat);
+
+            if (wallPlan.alreadyCovered()) {
+               // Já está coberto por bloco sólido na linha de tiro; não cria nova parede.
+            } else if (wallPlan.viable()) {
+               return new DefenseProposal(
+                  DefenseAction.WALL_PROJECTILE, 65.0F, "wall_projectile", threat.label(),
+                  ProjectileProtectionWallTask.class.getSimpleName(), null, fireBlock, null, true, true, false
+               );
+            } else if (threat.projectileInFlight()) {
+               return new DefenseProposal(
+                  DefenseAction.DODGE_PROJECTILE, 65.0F, "wall_fallback_dodge_" + wallPlan.failReason(), threat.label(),
+                  DodgeProjectilesTask.class.getSimpleName(), null, fireBlock, null, true, true, false
+               );
+            } else {
+               return new DefenseProposal(
+                  DefenseAction.RUN_AWAY_HOSTILES, 70.0F, "wall_fallback_flee_" + wallPlan.failReason(), threat.label(),
+                  RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, null, true, false, false
+               );
+            }
+         }
+         if (threat.projectileInFlight()) {
+            return new DefenseProposal(
+               DefenseAction.DODGE_PROJECTILE, 65.0F, "dodge_projectile", threat.label(),
+               DodgeProjectilesTask.class.getSimpleName(), null, fireBlock, null, true, true, false
+            );
+         }
+      }
+
+      if (this.isInDanger(mod)
+         && !this.escapeDragonBreath(mod)
+         && !mod.getFoodChain().isShouldStop()
+         && (this.targetEntity == null || WorldHelper.isSurroundedByHostiles(mod))) {
+         return new DefenseProposal(
+            DefenseAction.RUN_AWAY_HOSTILES, 70.0F, "in_danger_run_away", "-",
+            RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, null, true, false, true
+         );
+      }
+
+      if (mod.getModSettings().shouldDealWithAnnoyingHostiles()) {
+         List<LivingEntity> toDealWithList = this.findAnnoyingHostiles(mod);
+         if (!toDealWithList.isEmpty()) {
+            TieredItem bestWeapon = getBestWeapon(mod);
+            int armor = player.getArmorValue();
+            float damage = bestWeapon == null ? 0.0F : bestWeapon.getTier().getAttackDamageBonus() + 1.0F;
+            int shield = hasShield(mod) && bestWeapon != null ? 3 : 0;
+            int canDealWith = (int)Math.ceil(armor * 3.6 / 20.0 + damage * 0.8 + shield);
+            if (canDealWith < getDangerousnessScore(toDealWithList) && !this.needsChangeOnAttack) {
+               return new DefenseProposal(
+                  DefenseAction.RUN_AWAY_HOSTILES, 80.0F, "run_away_annoying", "-",
+                  RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, null, true, false, true
+               );
+            }
+            Entity toKill = toDealWithList.get(0);
+            return new DefenseProposal(
+               DefenseAction.KILL_HOSTILE, 65.0F, "kill_annoying", "-",
+               KillEntitiesTask.class.getSimpleName(), null, fireBlock, toKill, true, false, true
+            );
+         }
+      }
+
+      if (this.runAwayTask != null && this.runAwayTask.controller == mod && !this.runAwayTask.isFinished() && !this.runAwayTask.stopped()) {
+         float keepPriority = this.cachedLastPriority > 0.0F ? this.cachedLastPriority : 70.0F;
+         return new DefenseProposal(
+            DefenseAction.RUN_AWAY_HOSTILES, keepPriority, "continue_run_away", "-",
+            this.runAwayTask.getClass().getSimpleName(), null, fireBlock, null, true, false, true
+         );
+      }
+
+      if (this.needsChangeOnAttack && this.lockedOnEntity != null && this.lockedOnEntity.isAlive()) {
+         return new DefenseProposal(
+            DefenseAction.KILL_HOSTILE, 65.0F, "continue_kill", "-",
+            KillEntitiesTask.class.getSimpleName(), null, fireBlock, this.lockedOnEntity, true, false, true
+         );
+      }
+
+      if (fireBlock != null) {
+         return new DefenseProposal(DefenseAction.PUT_OUT_FIRE, 60.0F, "put_out_fire", "-", "-", null, fireBlock, null, true, false, false);
+      }
+      if (hasGhastBall) {
+         return new DefenseProposal(DefenseAction.FORCE_FIELD_ONLY, 65.0F, "deflect_fireball", "LargeFireball", "-", null, null, null, true, false, true);
+      }
+
+      return DefenseProposal.none();
+   }
+
+   /**
+    * Fases 4, 5, 6 e 7 (Validar -> Executar -> Confirmar -> Atualizar estado):
+    * só roda quando MobDefenseChain efetivamente vence o TaskRunner.
+    */
+   @Override
+   protected void onTick() {
+      PlayerEngineController mod = this.controller;
+      if (mod == null || mod.getPlayer() == null) {
+         return;
+      }
+      if (this.needsChangeOnAttack && (mod.getPlayer().getHealth() < this.prevHealth || this.killAura.attackedLastTick)) {
+         this.needsChangeOnAttack = false;
+      }
+
+      DefenseProposal proposal = this.pendingProposal;
+      if (proposal == null || proposal.action() == DefenseAction.NONE) {
+         this.releaseFireControl(mod);
+         this.releaseShields(mod);
+         this.prevHealth = mod.getPlayer().getHealth();
+         return;
+      }
+
+      // Se a tarefa anteriormente instalada já terminou ou parou, limpa antes de aplicar a nova proposta.
+      if (this.mainTask != null && (this.mainTask.stopped() || (this.mainTask.controller != null && this.mainTask.isFinished()))) {
+         this.onTaskFinish(mod);
+      }
+
+      if (proposal.fireBlock() != null) {
+         this.putOutFire(mod, proposal.fireBlock());
+         this.wasPuttingOutFire = true;
+      } else {
+         this.releaseFireControl(mod);
+      }
+
+      if (proposal.action() == DefenseAction.SHIELD_CREEPER || proposal.action() == DefenseAction.SHIELD_PROJECTILE) {
+         this.doingFunkyStuff = false;
+         this.killAura.stopShielding(mod);
+         if (this.mainTask != null) {
+            this.setTask(null);
+         }
+         if (proposal.lookTarget() != null) {
+            LookHelper.lookAt(mod, proposal.lookTarget());
+         }
+         ItemStack shieldSlot = StorageHelper.getItemStackInSlot(PlayerSlot.getOffhandSlot(mod.getInventory()));
+         if (shieldSlot.getItem() != Items.SHIELD) {
+            mod.getSlotHandler().forceEquipItemToOffhand(Items.SHIELD);
+         } else {
+            this.startShielding(mod);
+         }
+         this.prevHealth = mod.getPlayer().getHealth();
+         return;
+      }
+
+      this.stopShielding(mod);
+
+      if (proposal.allowForceField()) {
+         this.doForceField(mod);
+      } else {
+         this.killAura.stopShielding(mod);
+      }
+
+      this.doingFunkyStuff = proposal.funky();
+      switch (proposal.action()) {
+         case WALL_PROJECTILE -> {
+            this.runAwayTask = null;
+            this.setTask(new ProjectileProtectionWallTask(mod));
+         }
+         case DODGE_PROJECTILE -> {
+            DodgeProjectilesTask dodge = new DodgeProjectilesTask(ARROW_KEEP_DISTANCE_HORIZONTAL, ARROW_KEEP_DISTANCE_VERTICAL);
+            dodge.controller = mod;
+            this.setTask(dodge);
+            this.runAwayTask = this.mainTask instanceof CustomBaritoneGoalTask active ? active : null;
+         }
+         case RUN_AWAY_CREEPER -> {
+            RunAwayFromCreepersTask runCreeper = new RunAwayFromCreepersTask(CREEPER_KEEP_DISTANCE);
+            runCreeper.controller = mod;
+            this.setTask(runCreeper);
+            this.runAwayTask = this.mainTask instanceof CustomBaritoneGoalTask active ? active : null;
+         }
+         case RUN_AWAY_HOSTILES -> {
+            if ("continue_run_away".equals(proposal.trigger()) && this.runAwayTask != null && !this.runAwayTask.isFinished()) {
+               this.setTask(this.runAwayTask);
+            } else {
+               RunAwayFromHostilesTask runHostiles = new RunAwayFromHostilesTask(DANGER_KEEP_DISTANCE, proposal.runAwayIncludeSkeletons());
+               runHostiles.controller = mod;
+               this.setTask(runHostiles);
+            }
+            this.runAwayTask = this.mainTask instanceof CustomBaritoneGoalTask active ? active : null;
+         }
+         case KILL_HOSTILE -> {
+            if (!(this.mainTask instanceof KillEntitiesTask)) {
+               this.needsChangeOnAttack = true;
+            }
+            this.runAwayTask = null;
+            this.lockedOnEntity = proposal.killTarget();
+            if (this.lockedOnEntity != null) {
+               this.setTask(new KillEntitiesTask(this.lockedOnEntity.getClass()));
+            }
+         }
+         case PUT_OUT_FIRE, FORCE_FIELD_ONLY, NONE -> {
+            // Ação direta concluída acima; não instala nova tarefa se não houver.
+         }
+         default -> {
+         }
+      }
+
+      super.onTick();
+
+      // Registra imediatamente o backoff se a parede abortou neste tick, sem limpar mainTask antes do TaskRunner ler o diagnóstico.
+      if (this.mainTask instanceof ProjectileProtectionWallTask wall && wall.didAbort()) {
+         this.recordWallAbort(mod, wall);
+      }
+      this.prevHealth = mod.getPlayer().getHealth();
+   }
+
+   private void recordWallAbort(PlayerEngineController mod, ProjectileProtectionWallTask wall) {
+      this.lastWallAbortReason = wall.getAbortReason();
+      if (mod != null && mod.getPlayer() != null) {
+         this.wallBackoffUntilTick = mod.getPlayer().tickCount + WALL_ABORT_BACKOFF_TICKS;
+         this.wallBackoffPos = mod.getPlayer().blockPosition().immutable();
+      }
+   }
+
+   private boolean isWallInBackoff(LivingEntity player) {
+      if (player == null || player.tickCount >= this.wallBackoffUntilTick) {
+         return false;
+      }
+      if (this.wallBackoffPos != null && player.blockPosition().distSqr(this.wallBackoffPos) >= 9.0) {
+         this.wallBackoffUntilTick = -1;
+         this.wallBackoffPos = null;
+         return false;
+      }
+      return true;
+   }
+
+   private boolean hasCloseGhastFireball(PlayerEngineController mod) {
+      LivingEntity player = mod.getPlayer();
+      if (player == null) {
+         return false;
+      }
+      for (CachedProjectile projectile : mod.getEntityTracker().getProjectiles()) {
+         if (projectile != null && projectile.projectileType == LargeFireball.class
+            && projectile.position.distanceToSqr(player.position()) < 150.0) {
+            return true;
+         }
+      }
+      return false;
+   }
+
+   private List<LivingEntity> findAnnoyingHostiles(PlayerEngineController mod) {
+      List<LivingEntity> hostiles = mod.getEntityTracker().getHostiles();
+      List<LivingEntity> toDealWithList = new ArrayList<>();
+      LivingEntity player = mod.getPlayer();
+      synchronized (BaritoneHelper.MINECRAFT_LOCK) {
+         for (LivingEntity hostile : hostiles) {
+            if (hostile == null || hostile == mod.getEntity() || !hostile.isAlive()) {
+               continue;
+            }
+            boolean isRangedOrPoisonous = hostile instanceof Skeleton
+               || hostile instanceof Witch
+               || hostile instanceof Pillager
+               || hostile instanceof Piglin
+               || hostile instanceof Stray
+               || hostile instanceof CaveSpider;
+            int annoyingRange = 10;
+            if (isRangedOrPoisonous) {
+               annoyingRange = hasShield(mod) ? 20 : 35;
+            }
+            if (hostile.closerThan(player, annoyingRange) && LookHelper.seesPlayer(hostile, player, annoyingRange)) {
+               boolean isIgnored = false;
+               for (Class<? extends Entity> ignored : ignoredMobs) {
+                  if (ignored.isInstance(hostile)) {
+                     isIgnored = true;
+                     break;
+                  }
+               }
+               if (!isIgnored || player.getHealth() <= 10.0F) {
+                  toDealWithList.add(hostile);
+               }
+            }
+         }
+      }
+      toDealWithList.sort(Comparator.comparingDouble(entity -> player.distanceTo(entity)));
+      return toDealWithList;
    }
 
    private void stopShielding(PlayerEngineController mod) {
@@ -168,244 +563,30 @@ public class MobDefenseChain extends SingleTaskChain {
       }
    }
 
+   private void releaseFireControl(PlayerEngineController mod) {
+      if (this.wasPuttingOutFire && mod != null) {
+         mod.getBaritone().getInputOverrideHandler().setInputForceState(Input.CLICK_LEFT, false);
+         this.wasPuttingOutFire = false;
+      }
+   }
+
    public void releaseShields(PlayerEngineController mod) {
       this.killAura.stopShielding(mod);
       this.stopShielding(mod);
    }
 
    public boolean isShielding() {
-      return shielding || this.killAura.isShielding();
+      return this.shielding || this.killAura.isShielding();
    }
 
    private boolean escapeDragonBreath(PlayerEngineController mod) {
       this.dragonBreathTracker.updateBreath(mod);
-
       for (BlockPos playerIn : WorldHelper.getBlocksTouchingPlayer(mod.getPlayer())) {
          if (this.dragonBreathTracker.isTouchingDragonBreath(playerIn)) {
             return true;
          }
       }
-
       return false;
-   }
-
-   private float getPriorityInner() {
-      this.lastDefenseTrigger = "-";
-      this.lastProjectileInfo = "-";
-      if (!PlayerEngineController.inGame()) {
-         return Float.NEGATIVE_INFINITY;
-      } else {
-         PlayerEngineController mod = this.controller;
-         if (!mod.getModSettings().isMobDefense()) {
-            this.releaseShields(mod);
-            return Float.NEGATIVE_INFINITY;
-         } else if (mod.getWorld().getDifficulty() == Difficulty.PEACEFUL) {
-            this.releaseShields(mod);
-            return Float.NEGATIVE_INFINITY;
-         } else {
-            if (this.needsChangeOnAttack && (mod.getPlayer().getHealth() < this.prevHealth || this.killAura.attackedLastTick)) {
-               this.needsChangeOnAttack = false;
-            }
-
-            BlockPos fireBlock = this.isInsideFireAndOnFire(mod);
-            if (fireBlock != null) {
-               this.putOutFire(mod, fireBlock);
-               this.wasPuttingOutFire = true;
-            } else {
-               mod.getBaritone().getInputOverrideHandler().setInputForceState(Input.CLICK_LEFT, false);
-               this.wasPuttingOutFire = false;
-            }
-
-            Optional<Entity> universallyDangerous = this.getUniversallyDangerousMob(mod);
-            boolean retreat = mod.getPlayer().getHealth() <= 10.0F
-               && (universallyDangerous.isPresent() || (mod.getFoodChain().missionSurvivalEnabled()
-                  && mod.getEntityTracker().getHostiles().stream().anyMatch(mob ->
-                     mob.isAlive() && mob.distanceToSqr(mod.getEntity()) < 64
-                        && LookHelper.seesPlayer(mob, mod.getPlayer(), 8))));
-            if (retreat) {
-               this.lastDefenseTrigger = "retreat_low_hp";
-               this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
-               this.runAwayTask.controller = this.controller;
-               this.setTask(this.runAwayTask);
-               return 70.0F;
-            } else {
-               this.doingFunkyStuff = false;
-               Slot offhandSlot = PlayerSlot.getOffhandSlot(mod.getInventory());
-               Item offhandItem = StorageHelper.getItemStackInSlot(offhandSlot).getItem();
-               Creeper blowingUp = this.getClosestFusingCreeper(mod);
-               if (blowingUp != null && blowingUp.distanceTo(mod.getEntity()) <= 16.0F) {
-                  if (mod.getFoodChain().needsToEat() && !(mod.getPlayer().getHealth() < 9.0F)
-                     || !hasShield(mod)
-                     || mod.getEntityTracker().entityFound(ThrownPotion.class)
-                     || !mod.getBaritone().getPathingBehavior().isSafeToCancel()
-                     || !(blowingUp.getSwelling(blowingUp.getSwellDir()) > 0.5)) {
-                     this.lastDefenseTrigger = "creeper_run";
-                     this.doingFunkyStuff = true;
-                     this.runAwayTask = new RunAwayFromCreepersTask(10.0);
-                     this.runAwayTask.controller = this.controller;
-                     this.setTask(this.runAwayTask);
-                     return 50.0F + blowingUp.getSwelling(1.0F) * 50.0F;
-                  }
-
-                  LookHelper.lookAt(mod, blowingUp.getEyePosition());
-                  ItemStack shieldSlot = StorageHelper.getItemStackInSlot(offhandSlot);
-                  if (shieldSlot.getItem() != Items.SHIELD) {
-                     mod.getSlotHandler().forceEquipItemToOffhand(Items.SHIELD);
-                  } else {
-                     startShielding(mod);
-                  }
-               }
-
-               synchronized (BaritoneHelper.MINECRAFT_LOCK) {
-                  if (mod.getModSettings().isDodgeProjectiles()
-                     && hasShield(mod)
-                     && mod.getBaritone().getPathingBehavior().isSafeToCancel()
-                     && !mod.getEntityTracker().entityFound(ThrownPotion.class)
-                     && this.isProjectileClose(mod)) {
-                     ItemStack shieldSlot = StorageHelper.getItemStackInSlot(new Slot(mod.getInventory().offHand, 0));
-                     if (shieldSlot.getItem() != Items.SHIELD) {
-                        mod.getSlotHandler().forceEquipItemToOffhand(Items.SHIELD);
-                     } else {
-                        startShielding(mod);
-                     }
-
-                     return 60.0F;
-                  }
-
-                  if (blowingUp == null && !this.isProjectileClose(mod)) {
-                     this.stopShielding(mod);
-                  }
-               }
-
-               if (!mod.getFoodChain().needsToEat()
-                  && !mod.getMLGBucketChain().isFalling(mod)
-                  && mod.getMLGBucketChain().doneMLG()
-                  && !mod.getMLGBucketChain().isChorusFruiting()) {
-                  this.doForceField(mod);
-                  if (mod.getPlayer().getHealth() <= 10.0F && !hasShield(mod)) {
-                     if (StorageHelper.getNumberOfThrowawayBlocks(mod) > 0
-                        && !mod.getFoodChain().needsToEat()
-                        && mod.getModSettings().isDodgeProjectiles()
-                        && this.isProjectileClose(mod)) {
-                        this.lastDefenseTrigger = "wall_projectile";
-                        this.doingFunkyStuff = true;
-                        this.setTask(new ProjectileProtectionWallTask(mod));
-                        return 65.0F;
-                     }
-
-                     if (this.isProjectileClose(mod)) {
-                        this.lastDefenseTrigger = "dodge_projectile";
-                        this.runAwayTask = new DodgeProjectilesTask(2.0, 10.0);
-                        this.runAwayTask.controller = this.controller;
-                        this.setTask(this.runAwayTask);
-                        return 65.0F;
-                     }
-                  }
-
-                  if (!this.isInDanger(mod)
-                     || this.escapeDragonBreath(mod)
-                     || mod.getFoodChain().isShouldStop()
-                     || this.targetEntity != null && !WorldHelper.isSurroundedByHostiles(mod)) {
-                     if (mod.getModSettings().shouldDealWithAnnoyingHostiles()) {
-                        List<LivingEntity> hostiles = mod.getEntityTracker().getHostiles();
-                        List<LivingEntity> toDealWithList = new ArrayList<>();
-                        synchronized (BaritoneHelper.MINECRAFT_LOCK) {
-                           for (LivingEntity hostile : hostiles) {
-                              if (hostile != mod.getEntity()) {
-                                 boolean isRangedOrPoisonous = hostile instanceof Skeleton
-                                    || hostile instanceof Witch
-                                    || hostile instanceof Pillager
-                                    || hostile instanceof Piglin
-                                    || hostile instanceof Stray
-                                    || hostile instanceof CaveSpider;
-                                 int annoyingRange = 10;
-                                 if (isRangedOrPoisonous) {
-                                    annoyingRange = 20;
-                                    if (!hasShield(mod)) {
-                                       annoyingRange = 35;
-                                    }
-                                 }
-
-                                 if (hostile.closerThan(mod.getPlayer(), annoyingRange) && LookHelper.seesPlayer(hostile, mod.getPlayer(), annoyingRange)) {
-                                    boolean isIgnored = false;
-
-                                    for (Class<? extends Entity> ignored : ignoredMobs) {
-                                       if (ignored.isInstance(hostile)) {
-                                          isIgnored = true;
-                                          break;
-                                       }
-                                    }
-
-                                    if (isIgnored) {
-                                       if (mod.getPlayer().getHealth() <= 10.0F) {
-                                          toDealWithList.add(hostile);
-                                       }
-                                    } else {
-                                       toDealWithList.add(hostile);
-                                    }
-                                 }
-                              }
-                           }
-                        }
-
-                        toDealWithList.sort(Comparator.comparingDouble(entity -> mod.getPlayer().distanceTo(entity)));
-                        if (!toDealWithList.isEmpty()) {
-                           TieredItem bestWeapon = getBestWeapon(mod);
-                           int armor = mod.getPlayer().getArmorValue();
-                           float damage = bestWeapon == null ? 0.0F : bestWeapon.getTier().getAttackDamageBonus() + 1.0F;
-                           int shield = hasShield(mod) && bestWeapon != null ? 3 : 0;
-                           int canDealWith = (int)Math.ceil(armor * 3.6 / 20.0 + damage * 0.8 + shield);
-                           if (canDealWith < getDangerousnessScore(toDealWithList) && !this.needsChangeOnAttack) {
-                              this.lastDefenseTrigger = "run_away_annoying";
-                              this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
-                              this.runAwayTask.controller = this.controller;
-                              this.setTask(this.runAwayTask);
-                              return 80.0F;
-                           }
-
-                           if (!(this.mainTask instanceof KillEntitiesTask)) {
-                              this.needsChangeOnAttack = true;
-                           }
-
-                           this.lastDefenseTrigger = "kill_annoying";
-                           this.runAwayTask = null;
-                           Entity toKill = (Entity)toDealWithList.get(0);
-                           this.lockedOnEntity = toKill;
-                           this.setTask(new KillEntitiesTask(toKill.getClass()));
-                           return 65.0F;
-                        }
-                     }
-
-                     if (this.runAwayTask != null && !this.runAwayTask.isFinished()) {
-                        this.lastDefenseTrigger = "continue_run_away";
-                        this.setTask(this.runAwayTask);
-                        return this.cachedLastPriority;
-                     } else {
-                        this.runAwayTask = null;
-                        if (this.needsChangeOnAttack && this.lockedOnEntity != null && this.lockedOnEntity.isAlive()) {
-                           this.lastDefenseTrigger = "continue_kill";
-                           this.setTask(new KillEntitiesTask(this.lockedOnEntity.getClass()));
-                           return 65.0F;
-                        } else {
-                           this.needsChangeOnAttack = false;
-                           this.lockedOnEntity = null;
-                           return 0.0F;
-                        }
-                     }
-                  } else {
-                     this.lastDefenseTrigger = "in_danger_run_away";
-                     this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
-                     this.runAwayTask.controller = this.controller;
-                     this.setTask(this.runAwayTask);
-                     return 70.0F;
-                  }
-               } else {
-                  this.releaseShields(mod);
-                  return Float.NEGATIVE_INFINITY;
-               }
-            }
-         }
-      }
    }
 
    private static boolean hasShield(PlayerEngineController mod) {
@@ -427,45 +608,30 @@ public class MobDefenseChain extends SingleTaskChain {
          Items.WOODEN_SWORD,
          Items.WOODEN_AXE
       };
-      TieredItem bestSword = null;
-
       for (Item item : WEAPONS) {
          if (mod.getItemStorage().hasItem(item)) {
-            bestSword = (TieredItem)item;
-            break;
+            return (TieredItem)item;
          }
       }
-
-      return bestSword;
+      return null;
    }
 
    private BlockPos isInsideFireAndOnFire(PlayerEngineController mod) {
-      boolean onFire = mod.getPlayer().isOnFire();
-      if (!onFire) {
-         return null;
-      } else {
-         BlockPos p = mod.getPlayer().blockPosition();
-         BlockPos[] toCheck = new BlockPos[]{
-            p,
-            p.offset(1, 0, 0),
-            p.offset(1, 0, -1),
-            p.offset(0, 0, -1),
-            p.offset(-1, 0, -1),
-            p.offset(-1, 0, 0),
-            p.offset(-1, 0, 1),
-            p.offset(0, 0, 1),
-            p.offset(1, 0, 1)
-         };
-
-         for (BlockPos check : toCheck) {
-            Block b = mod.getWorld().getBlockState(check).getBlock();
-            if (b instanceof BaseFireBlock) {
-               return check;
-            }
-         }
-
+      if (!mod.getPlayer().isOnFire()) {
          return null;
       }
+      BlockPos p = mod.getPlayer().blockPosition();
+      BlockPos[] toCheck = new BlockPos[]{
+         p, p.offset(1, 0, 0), p.offset(1, 0, -1), p.offset(0, 0, -1),
+         p.offset(-1, 0, -1), p.offset(-1, 0, 0), p.offset(-1, 0, 1), p.offset(0, 0, 1), p.offset(1, 0, 1)
+      };
+      for (BlockPos check : toCheck) {
+         Block b = mod.getWorld().getBlockState(check).getBlock();
+         if (b instanceof BaseFireBlock) {
+            return check;
+         }
+      }
+      return null;
    }
 
    private void putOutFire(PlayerEngineController mod, BlockPos pos) {
@@ -477,7 +643,6 @@ public class MobDefenseChain extends SingleTaskChain {
             b.getInputOverrideHandler().setInputForceState(Input.CLICK_LEFT, true);
             return;
          }
-
          LookHelper.lookAt(this.controller, reach.get());
       }
    }
@@ -485,47 +650,41 @@ public class MobDefenseChain extends SingleTaskChain {
    private void doForceField(PlayerEngineController mod) {
       this.killAura.tickStart();
       List<Entity> entities = mod.getEntityTracker().getCloseEntities();
-
       try {
          for (Entity entity : entities) {
-            if (entity != mod.getPlayer()) {
+            if (entity != mod.getPlayer() && !mod.getBehaviour().shouldExcludeFromForcefield(entity)) {
                boolean shouldForce = false;
-               if (!mod.getBehaviour().shouldExcludeFromForcefield(entity)) {
-                  if (entity instanceof Mob) {
-                     if (EntityHelper.isProbablyHostileToPlayer(mod, entity) && LookHelper.seesPlayer(entity, mod.getPlayer(), 10.0)) {
-                        shouldForce = true;
-                     }
-                  } else if (entity instanceof LargeFireball) {
+               if (entity instanceof Mob) {
+                  if (EntityHelper.isProbablyHostileToPlayer(mod, entity) && LookHelper.seesPlayer(entity, mod.getPlayer(), 10.0)) {
                      shouldForce = true;
                   }
-
-                  if (shouldForce) {
-                     this.killAura.applyAura(entity);
-                  }
+               } else if (entity instanceof LargeFireball) {
+                  shouldForce = true;
+               }
+               if (shouldForce) {
+                  this.killAura.applyAura(entity);
                }
             }
          }
       } catch (Exception var6) {
          var6.printStackTrace();
       }
-
       this.killAura.tickEnd(mod);
    }
 
    private Creeper getClosestFusingCreeper(PlayerEngineController mod) {
       double worstSafety = Double.POSITIVE_INFINITY;
       Creeper target = null;
-
       try {
          for (Creeper creeper : mod.getEntityTracker().getTrackedEntities(Creeper.class)) {
             if (creeper != null && !(creeper.getSwelling(1.0F) < 0.04)) {
                double safety = getCreeperSafety(mod.getPlayer().position(), creeper);
                if (safety < worstSafety) {
+                  worstSafety = safety;
                   target = creeper;
                }
             }
          }
-
          return target;
       } catch (ArrayIndexOutOfBoundsException | NullPointerException | ConcurrentModificationException var10) {
          Debug.logWarning("Weird Exception caught and ignored while scanning for creepers: " + var10.getMessage());
@@ -533,86 +692,17 @@ public class MobDefenseChain extends SingleTaskChain {
       }
    }
 
-   private boolean isProjectileClose(PlayerEngineController mod) {
-      List<CachedProjectile> projectiles = mod.getEntityTracker().getProjectiles();
-
-      try {
-         for (CachedProjectile projectile : projectiles) {
-            if (projectile.position.distanceToSqr(mod.getPlayer().position()) < 150.0) {
-               boolean isGhastBall = projectile.projectileType == LargeFireball.class;
-               if (isGhastBall) {
-                  Optional<Entity> ghastBall = mod.getEntityTracker().getClosestEntity(LargeFireball.class);
-                  Optional<Entity> ghast = mod.getEntityTracker().getClosestEntity(Ghast.class);
-                  if (ghastBall.isPresent() && ghast.isPresent() && this.runAwayTask == null && mod.getBaritone().getPathingBehavior().isSafeToCancel()) {
-                     ((PathingBehavior)mod.getBaritone().getPathingBehavior()).requestPause();
-                     LookHelper.lookAt(mod, ghast.get().getEyePosition());
-                  }
-
-                  return false;
-               }
-
-               if (projectile.projectileType != DragonFireball.class) {
-                  if (projectile.projectileType == Arrow.class
-                     || projectile.projectileType == SpectralArrow.class
-                     || projectile.projectileType == SmallFireball.class) {
-                     LivingEntity clientPlayerEntity = mod.getPlayer();
-                     if (clientPlayerEntity.distanceToSqr(projectile.position) < clientPlayerEntity.distanceToSqr(projectile.position.add(projectile.velocity))
-                        )
-                      {
-                        continue;
-                     }
-                  }
-
-                  Vec3 expectedHit = ProjectileHelper.calculateArrowClosestApproach(projectile, mod.getPlayer().position());
-                  Vec3 delta = mod.getPlayer().position().subtract(expectedHit);
-                  double horizontalDistanceSq = delta.x * delta.x + delta.z * delta.z;
-                  double verticalDistance = Math.abs(delta.y);
-                  if (horizontalDistanceSq < 4.0 && verticalDistance < 10.0) {
-                     if (mod.getBaritone().getPathingBehavior().isSafeToCancel() && hasShield(mod)) {
-                        ((PathingBehavior)mod.getBaritone().getPathingBehavior()).requestPause();
-                        LookHelper.lookAt(mod, projectile.position.add(0.0, 0.3, 0.0));
-                     }
-
-                     String projName = projectile.projectileType instanceof Class<?> projClass
-                        ? projClass.getSimpleName()
-                        : projectile.projectileType.getTypeName();
-                     this.lastProjectileInfo = projName
-                        + "@" + (int) Math.round(Math.sqrt(projectile.position.distanceToSqr(mod.getPlayer().position()))) + "m";
-                     return true;
-                  }
-               }
-            }
-         }
-      } catch (ConcurrentModificationException var12) {
-         Debug.logWarning(var12.getMessage());
-      }
-
-      for (Skeleton skeleton : mod.getEntityTracker().getTrackedEntities(Skeleton.class)) {
-         if (!(skeleton.distanceTo(mod.getPlayer()) > 10.0F) && skeleton.hasLineOfSight(mod.getPlayer()) && skeleton.getTicksUsingItem() > 15) {
-            if (hasShield(mod)) {
-               LookHelper.lookAt(mod, skeleton.getEyePosition());
-            }
-            this.lastProjectileInfo = "skeleton_bow@" + (int) Math.round(skeleton.distanceTo(mod.getPlayer())) + "m";
-            return true;
-         }
-      }
-
-      return false;
-   }
-
    private Optional<Entity> getUniversallyDangerousMob(PlayerEngineController mod) {
       Class<?>[] dangerousMobs = new Class[]{
          Warden.class, WitherBoss.class, WitherSkeleton.class, Hoglin.class, Zoglin.class, PiglinBrute.class, Vindicator.class
       };
       double range = 6.0;
-
       for (Class<?> dangerous : dangerousMobs) {
          Optional<Entity> entity = mod.getEntityTracker().getClosestEntity(dangerous);
          if (entity.isPresent() && entity.get().distanceToSqr(mod.getPlayer()) < range * range && EntityHelper.isAngryAtPlayer(mod, entity.get())) {
             return entity;
          }
       }
-
       return Optional.empty();
    }
 
@@ -623,11 +713,9 @@ public class MobDefenseChain extends SingleTaskChain {
       if (health <= 10.0F && witchNearby) {
          safeKeepDistance = 30.0;
       }
-
       if (mod.getPlayer().hasEffect(MobEffects.WITHER) || mod.getPlayer().hasEffect(MobEffects.POISON) && witchNearby) {
          safeKeepDistance = 30.0;
       }
-
       if (WorldHelper.isVulnerable(mod.getPlayer())) {
          try {
             LivingEntity player = mod.getPlayer();
@@ -646,7 +734,6 @@ public class MobDefenseChain extends SingleTaskChain {
             Debug.logWarning("Weird multithread exception. Will fix later. " + var13.getMessage());
          }
       }
-
       return false;
    }
 
@@ -680,13 +767,50 @@ public class MobDefenseChain extends SingleTaskChain {
    }
 
    @Override
+   public void onInterrupt(TaskChain other) {
+      if (this.controller != null) {
+         this.releaseFireControl(this.controller);
+         this.releaseShields(this.controller);
+         if (this.mainTask != null && (this.mainTask.stopped() || (this.mainTask.controller != null && this.mainTask.isFinished()))) {
+            this.onTaskFinish(this.controller);
+         }
+      }
+      this.doingFunkyStuff = false;
+      this.pendingProposal = DefenseProposal.none();
+      super.onInterrupt(other);
+   }
+
+   @Override
    protected void onStop() {
-      this.releaseShields(this.controller);
+      if (this.controller != null) {
+         this.releaseFireControl(this.controller);
+         this.releaseShields(this.controller);
+      }
+      this.doingFunkyStuff = false;
+      this.runAwayTask = null;
+      this.lockedOnEntity = null;
+      this.needsChangeOnAttack = false;
+      this.pendingProposal = DefenseProposal.none();
+      this.wallBackoffUntilTick = -1;
+      this.wallBackoffPos = null;
+      this.lastWallAbortReason = "-";
       super.onStop();
    }
 
    @Override
    protected void onTaskFinish(PlayerEngineController mod) {
+      if (this.mainTask instanceof ProjectileProtectionWallTask wall && wall.didAbort()) {
+         this.recordWallAbort(mod, wall);
+      }
+      if (this.mainTask == this.runAwayTask) {
+         this.runAwayTask = null;
+      }
+      if (this.mainTask instanceof KillEntitiesTask) {
+         this.needsChangeOnAttack = false;
+         this.lockedOnEntity = null;
+      }
+      this.doingFunkyStuff = false;
+      this.setTask(null);
    }
 
    @Override
