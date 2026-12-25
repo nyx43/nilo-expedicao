@@ -2,29 +2,53 @@ package br.com.joaovt.nilo.world;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.chains.SingleTaskChain;
+import com.player2.playerengine.tasks.base.TaskChain;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.ResourceKey;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.item.Item;
-import net.minecraft.world.item.Items;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.tags.BlockTags;
-import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
-import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.HitResult;
+import net.minecraft.world.phys.Vec3;
 
 final class EngineOre extends SingleTaskChain {
+    private static final int MAX_ATTEMPT_TICKS = 100;
+    private static final int SCAN_COOLDOWN_TICKS = 20;
+    private static final int ATTEMPT_COOLDOWN_TICKS = 200;
+    private static final int FAIL_BLACKLIST_TICKS = 1200;
+
     private final NiloEntity nilo;
     private final boolean excavation;
     private final Map<BlockPos, Integer> failedUntil = new HashMap<>();
     private ServerPlayer owner;
-    private BlockPos currentOrePos;
-    private int cooldown;
+
+    // Proposta pura gerada durante getPriority(); nunca instala tarefa nem cobra orçamento.
+    private BlockPos proposedPos;
+    private Item proposedDrop;
+    private ResourceKey<Level> proposedDim;
+
+    // Estado da tentativa efetivamente instalada após vencer a disputa em onTick().
+    private BlockPos activePos;
+    private Item activeDrop;
+    private ResourceKey<Level> activeDim;
+    private int activeStockBefore;
+    private boolean activeCharged;
+    private int activeTicksSpent;
+    private boolean interruptedAttempt;
+
+    // Cooldowns separados: busca vazia vs. espera após tentativa real.
+    private int scanCooldown;
+    private int attemptCooldown;
     private int detoursLeft = 12;
-    private int detourUntil;
+
     private int nextRejectSummaryTick;
     private int rejBelowFeet;
     private int rejDistance;
@@ -44,110 +68,315 @@ final class EngineOre extends SingleTaskChain {
         this.excavation = excavation;
     }
 
-    void owner(ServerPlayer owner) { this.owner = owner; }
+    // Executado antes da disputa, inclusive quando outra cadeia vence. Um alvo obsoleto
+    // não voltaria a receber onTick() para liberar a tentativa.
+    void prepareTick(ServerPlayer owner) {
+        this.owner = owner;
+        if (!(mainTask instanceof EngineDig dig)) return;
+        if (!(nilo.level() instanceof ServerLevel level) || activePos == null
+                || !level.dimension().equals(activeDim) || !level.isLoaded(activePos)) {
+            abandonAttempt("alvo_indisponivel");
+        } else if (material(level.getBlockState(activePos)) != activeDrop) {
+            if (!interruptedAttempt && dig.result() == WorkNote.COMPLETE) {
+                finalizeAttempt(controller, false, "fim_execucao");
+            } else {
+                abandonAttempt("alvo_alterado");
+            }
+        }
+    }
+
+    private void abandonAttempt(String reason) {
+        nilo.trace.event(nilo, "oportunidade",
+                "origem=EngineOre acao=fim resultado=" + reason + " alvo=" + activePos
+                        + " detoursRestantes=" + detoursLeft, "-");
+        clearActiveState();
+    }
 
     @Override public boolean isActive() { return true; }
 
+    private boolean canRunGeneralConditions() {
+        return !excavation && nilo.engineOre && owner != null && nilo.canControl(owner)
+                && controller.getUserTaskChain().isActive() && nilo.getHealth() > 10
+                && nilo.getHungerManager().getFoodLevel() > 12 && !nilo.isInWaterOrBubble()
+                && !nilo.isInLava() && !nilo.isOnFire() && !nilo.isInWall()
+                && controller.getEntityTracker().getHostiles().stream()
+                .noneMatch(mob -> mob.distanceToSqr(nilo) < 64);
+    }
+
+    private boolean isSmeltingNow() {
+        var current = controller.getUserTaskChain().getCurrentTask();
+        return current != null && current.thisOrChildSatisfies(
+                task -> task instanceof com.player2.playerengine.tasks.container.SmeltInFurnaceTask);
+    }
+
+    private boolean isBlacklisted(BlockPos pos, int tick) {
+        Integer until = failedUntil.get(pos);
+        return until != null && tick < until;
+    }
+
+    /**
+     * Avaliação pura de prioridade: nunca chama setTask, nunca altera detoursLeft,
+     * nunca arma cooldown de tentativa e nunca escreve em failedUntil.
+     */
     @Override public float getPriority() {
-        if (excavation || !nilo.engineOre || owner == null || !nilo.canControl(owner)
-                || !controller.getUserTaskChain().isActive() || nilo.getHealth() <= 10
-                || nilo.getHungerManager().getFoodLevel() <= 12 || nilo.isInWaterOrBubble()
-                || nilo.isInLava() || nilo.isOnFire() || nilo.isInWall()
-                || controller.getEntityTracker().getHostiles().stream().anyMatch(mob -> mob.distanceToSqr(nilo) < 64)) {
-            if (mainTask != null) onTaskFinish(controller);
+        if (!canRunGeneralConditions() || !(nilo.level() instanceof ServerLevel level)) {
+            proposedPos = null;
+            proposedDrop = null;
+            proposedDim = null;
             return Float.NEGATIVE_INFINITY;
         }
-        if (mainTask != null && !mainTask.isFinished() && !mainTask.stopped() && nilo.tickCount < detourUntil) return 51;
-        if (mainTask != null) onTaskFinish(controller);
         int tick = nilo.tickCount;
-        var current = controller.getUserTaskChain().getCurrentTask();
-        boolean smeltingNow = current != null && current.thisOrChildSatisfies(
-                task -> task instanceof com.player2.playerengine.tasks.container.SmeltInFurnaceTask);
+
+        // Continuação/retomada de tentativa já instalada.
+        if (mainTask instanceof EngineDig dig && activePos != null) {
+            boolean usable = activeTicksSpent < MAX_ATTEMPT_TICKS
+                    && !dig.isFinished()
+                    && (interruptedAttempt || !dig.stopped())
+                    && level.dimension().equals(activeDim)
+                    && level.isLoaded(activePos)
+                    && material(level.getBlockState(activePos)) == activeDrop
+                    && !isBlacklisted(activePos, tick);
+            if (usable) {
+                setLastProposedTask(EngineDig.class.getSimpleName());
+                return 51;
+            }
+            proposedPos = null;
+            proposedDrop = null;
+            proposedDim = null;
+            return Float.NEGATIVE_INFINITY;
+        }
+
         if (detoursLeft == 0) {
             rejExhausted++;
             sawAnyReject = true;
+            proposedPos = null;
             flushRejectSummary(tick);
             return Float.NEGATIVE_INFINITY;
         }
-        if (tick < cooldown) {
+        if (tick < attemptCooldown) {
+            rejCooldown++;
+            proposedPos = null;
+            flushRejectSummary(tick);
+            return Float.NEGATIVE_INFINITY;
+        }
+        if (isSmeltingNow() || !nilo.onGround() || !TreeFelling.allowed(level, owner)
+                || !controller.getBaritone().getPathingBehavior().isSafeToCancel()) {
+            proposedPos = null;
+            return Float.NEGATIVE_INFINITY;
+        }
+
+        // Revalida proposta anterior imediatamente para não perder oportunidade após derrota para prio > 51.
+        if (proposedPos != null) {
+            if (level.dimension().equals(proposedDim)
+                    && validateCandidate(level, proposedPos, tick, true) == proposedDrop) {
+                setLastProposedTask(EngineDig.class.getSimpleName());
+                return 51;
+            }
+            proposedPos = null;
+            proposedDrop = null;
+            proposedDim = null;
+        }
+
+        if (tick < scanCooldown) {
             rejCooldown++;
             return Float.NEGATIVE_INFINITY;
         }
-        if (smeltingNow || !nilo.onGround() || !(nilo.level() instanceof ServerLevel level)
-                || !TreeFelling.allowed(level, owner)
-                || !controller.getBaritone().getPathingBehavior().isSafeToCancel()) return Float.NEGATIVE_INFINITY;
-        cooldown = tick + 20;
-        failedUntil.values().removeIf(until -> tick >= until);
+
         var at = nilo.blockPosition();
         // Recolha só o que está visível, acessível (nunca abaixo dos pés) e perto o suficiente para recuperar os drops.
         for (var pos : BlockPos.withinManhattan(at, 2, 1, 2)) {
-            if (failedUntil.containsKey(pos) || !level.isLoaded(pos) || pos.equals(at.below())) continue;
-            var state = level.getBlockState(pos);
-            Item drop = material(state);
-            if (drop == null) continue;
-            if (pos.getY() < at.getY()) {
-                rejBelowFeet++;
-                sawAnyReject = true;
-                continue;
+            Item drop = validateCandidate(level, pos, tick, false);
+            if (drop != null) {
+                proposedPos = pos.immutable();
+                proposedDrop = drop;
+                proposedDim = level.dimension();
+                setLastProposedTask(EngineDig.class.getSimpleName());
+                return 51;
             }
-            if (Vec3.atCenterOf(pos).distanceToSqr(nilo.position()) > 6.25) {
-                rejDistance++;
-                sawAnyReject = true;
-                continue;
+        }
+        scanCooldown = tick + SCAN_COOLDOWN_TICKS;
+        flushRejectSummary(tick);
+        return Float.NEGATIVE_INFINITY;
+    }
+
+    private Item validateCandidate(ServerLevel level, BlockPos pos, int tick, boolean quiet) {
+        var at = nilo.blockPosition();
+        if (isBlacklisted(pos, tick) || !level.isLoaded(pos) || pos.equals(at.below())) return null;
+        var state = level.getBlockState(pos);
+        Item drop = material(state);
+        if (drop == null) return null;
+        if (pos.getY() < at.getY()) {
+            if (!quiet) { rejBelowFeet++; sawAnyReject = true; }
+            return null;
+        }
+        if (Vec3.atCenterOf(pos).distanceToSqr(nilo.position()) > 6.25) {
+            if (!quiet) { rejDistance++; sawAnyReject = true; }
+            return null;
+        }
+        if (!level.mayInteract(owner, pos)) {
+            if (!quiet) { rejPermission++; sawAnyReject = true; }
+            return null;
+        }
+        var inventory = nilo.getLivingInventory();
+        var sample = drop.getDefaultInstance();
+        int stock = controller.getItemStorage().getItemCountInventoryOnly(drop);
+        boolean room = inventory.getEmptySlot() >= 0 || inventory.main.stream().anyMatch(
+                stack -> ItemStack.isSameItemSameComponents(stack, sample)
+                        && stack.getCount() < stack.getMaxStackSize());
+        if (!room) {
+            if (!quiet) { rejNoRoom++; sawAnyReject = true; }
+            return null;
+        }
+        if (stock >= reserve(drop)) {
+            if (!quiet) { rejReserve++; sawAnyReject = true; }
+            return null;
+        }
+        if (inventory.main.stream().noneMatch(stack -> stack.isCorrectToolForDrops(state))) {
+            if (!quiet) { rejNoTool++; sawAnyReject = true; }
+            return null;
+        }
+        var hit = level.clip(new ClipContext(nilo.getEyePosition(), Vec3.atCenterOf(pos),
+                ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, nilo));
+        if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) {
+            if (!quiet) { rejNoSight++; sawAnyReject = true; }
+            return null;
+        }
+        if (!nilo.breakHooks.allowed(level, owner, pos, state)) {
+            if (!quiet) { rejPermission++; sawAnyReject = true; }
+            return null;
+        }
+        return drop;
+    }
+
+    @Override protected void onTick() {
+        int tick = nilo.tickCount;
+        failedUntil.values().removeIf(until -> tick >= until);
+        flushRejectSummary(tick);
+
+        if (!(nilo.level() instanceof ServerLevel level)) {
+            clearProposal();
+            return;
+        }
+
+        if (mainTask == null) {
+            BlockPos target = proposedPos;
+            Item expectedDrop = proposedDrop;
+            ResourceKey<Level> expectedDim = proposedDim;
+            clearProposal();
+            if (target == null || expectedDrop == null || !level.dimension().equals(expectedDim)) {
+                return;
             }
-            if (!level.mayInteract(owner, pos)) {
-                rejPermission++;
-                sawAnyReject = true;
-                continue;
+            if (validateCandidate(level, target, tick, false) != expectedDrop) {
+                return;
             }
-            var inventory = nilo.getLivingInventory();
-            var sample = drop.getDefaultInstance();
-            int stock = controller.getItemStorage().getItemCountInventoryOnly(drop);
-            boolean room = inventory.getEmptySlot() >= 0 || inventory.main.stream().anyMatch(
-                    stack -> ItemStack.isSameItemSameComponents(stack, sample)
-                            && stack.getCount() < stack.getMaxStackSize());
-            if (!room) {
-                rejNoRoom++;
-                sawAnyReject = true;
-                continue;
-            }
-            if (stock >= reserve(drop)) {
-                rejReserve++;
-                sawAnyReject = true;
-                continue;
-            }
-            if (inventory.main.stream().noneMatch(stack -> stack.isCorrectToolForDrops(state))) {
-                rejNoTool++;
-                sawAnyReject = true;
-                continue;
-            }
-            var hit = level.clip(new ClipContext(nilo.getEyePosition(), Vec3.atCenterOf(pos),
-                    ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, nilo));
-            if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) {
-                rejNoSight++;
-                sawAnyReject = true;
-                continue;
-            }
-            if (!nilo.breakHooks.allowed(level, owner, pos, state)) {
-                rejPermission++;
-                sawAnyReject = true;
-                continue;
-            }
-            var mine = new EngineDig(nilo, owner, pos, pos, true);
+            var mine = new EngineDig(nilo, owner, target, target, true);
             if (mine.check() != WorkNote.COMPLETE) {
                 rejCheckFailed++;
                 sawAnyReject = true;
-                continue;
+                return;
             }
-            currentOrePos = pos.immutable();
+            activePos = target.immutable();
+            activeDrop = expectedDrop;
+            activeDim = expectedDim;
+            activeStockBefore = controller.getItemStorage().getItemCountInventoryOnly(expectedDrop);
+            activeCharged = false;
+            activeTicksSpent = 0;
+            interruptedAttempt = false;
             setTask(mine);
-            detoursLeft--;
-            detourUntil = tick + 100;
-            flushRejectSummary(tick);
-            return 51;
+        } else if (interruptedAttempt) {
+            if (activePos == null || !level.dimension().equals(activeDim)
+                    || !canRunGeneralConditions() || !TreeFelling.allowed(level, owner)
+                    || validateCandidate(level, activePos, tick, true) != activeDrop
+                    || ((EngineDig) mainTask).check() != WorkNote.COMPLETE) {
+                abandonAttempt("retomada_invalida");
+                return;
+            }
+            interruptedAttempt = false;
         }
-        flushRejectSummary(tick);
-        return Float.NEGATIVE_INFINITY;
+
+        super.onTick();
+
+        if (mainTask instanceof EngineDig dig) {
+            if (dig.didStart() && !activeCharged) {
+                activeCharged = true;
+                detoursLeft = Math.max(0, detoursLeft - 1);
+                nilo.trace.event(nilo, "oportunidade",
+                        "origem=EngineOre acao=inicio alvo=(" + (activePos == null ? "-" : activePos.toShortString())
+                                + ") item=" + (activeDrop == null ? "-" : activeDrop)
+                                + " detoursRestantes=" + detoursLeft,
+                        "-");
+            }
+            if (activeCharged) {
+                activeTicksSpent++;
+            }
+            if (dig.isFinished() || activeTicksSpent >= MAX_ATTEMPT_TICKS) {
+                boolean timedOut = activeTicksSpent >= MAX_ATTEMPT_TICKS && !dig.isFinished();
+                finalizeAttempt(controller, timedOut, timedOut ? "tempo_esgotado" : "fim_execucao");
+            }
+        }
+    }
+
+    @Override public void onInterrupt(TaskChain other) {
+        super.onInterrupt(other);
+        clearProposal();
+        boolean permanentlyDisabled = excavation || !nilo.engineOre || owner == null
+                || !nilo.canControl(owner) || !controller.getUserTaskChain().isActive();
+        if (permanentlyDisabled) {
+            clearActiveState();
+            return;
+        }
+        if (mainTask != null && activeCharged && activeTicksSpent < MAX_ATTEMPT_TICKS) {
+            interruptedAttempt = true;
+        } else if (mainTask != null) {
+            clearActiveState();
+        }
+    }
+
+    @Override protected void onStop() {
+        clearProposal();
+        clearActiveState();
+        super.onStop();
+    }
+
+    private void finalizeAttempt(PlayerEngineController mod, boolean timedOut, String reason) {
+        if (mainTask instanceof EngineDig dig && activeCharged && activePos != null) {
+            boolean blockBroken = dig.result() == WorkNote.COMPLETE;
+            int gained = activeDrop == null ? 0
+                    : mod.getItemStorage().getItemCountInventoryOnly(activeDrop) - activeStockBefore;
+            String outcome;
+            if (blockBroken) {
+                outcome = gained > 0 ? "bloco_quebrado_coletado" : "bloco_quebrado_drop_pendente";
+            } else {
+                failedUntil.put(activePos, nilo.tickCount + FAIL_BLACKLIST_TICKS);
+                outcome = timedOut ? "tempo_esgotado" : reason;
+            }
+            nilo.trace.event(nilo, "oportunidade",
+                    "origem=EngineOre acao=fim resultado=" + outcome
+                            + " alvo=(" + activePos.toShortString() + ")"
+                            + " ganho=" + gained + " detoursRestantes=" + detoursLeft,
+                    "-");
+            attemptCooldown = nilo.tickCount + ATTEMPT_COOLDOWN_TICKS;
+        }
+        clearActiveState();
+    }
+
+    private void clearProposal() {
+        proposedPos = null;
+        proposedDrop = null;
+        proposedDim = null;
+    }
+
+    private void clearActiveState() {
+        activePos = null;
+        activeDrop = null;
+        activeDim = null;
+        activeStockBefore = 0;
+        activeCharged = false;
+        activeTicksSpent = 0;
+        interruptedAttempt = false;
+        if (mainTask != null) {
+            setTask(null);
+        }
     }
 
     private void flushRejectSummary(int tick) {
@@ -186,13 +415,8 @@ final class EngineOre extends SingleTaskChain {
         return 12;
     }
 
-    @Override protected void onTaskFinish(PlayerEngineController ignored) {
-        if (mainTask instanceof EngineDig dig && currentOrePos != null && dig.result() != WorkNote.COMPLETE) {
-            failedUntil.put(currentOrePos, nilo.tickCount + 1200);
-        }
-        currentOrePos = null;
-        setTask(null);
-        cooldown = nilo.tickCount + 200;
+    @Override protected void onTaskFinish(PlayerEngineController mod) {
+        finalizeAttempt(mod, false, "falha_alvo");
     }
 
     @Override public String getName() { return "Minério no caminho"; }

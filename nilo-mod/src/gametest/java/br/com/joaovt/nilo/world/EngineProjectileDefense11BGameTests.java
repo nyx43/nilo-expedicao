@@ -10,6 +10,8 @@ import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.construction.ProjectileProtectionWallTask;
 import com.player2.playerengine.tasks.construction.ProjectileWallPlanner;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
+import com.player2.playerengine.util.baritone.GoalRetreat;
+import java.util.ArrayList;
 import net.fabricmc.fabric.api.gametest.v1.FabricGameTest;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
@@ -406,6 +408,20 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
         seq.thenSucceed();
     }
 
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_horizontal_retreat")
+    public void retreatUsesHorizontalSeparationAndStableThreatPositions(GameTestHelper test) {
+        var threats = new ArrayList<Vec3>();
+        threats.add(new Vec3(9.5, 220, 0.5));
+        var goal = new GoalRetreat(new BlockPos(0, 220, 0), 30, threats);
+        threats.clear();
+        test.assertFalse(goal.isInGoal(0, 62, 0), "Cair não afasta o Nilo do atirador na horizontal");
+        test.assertTrue(goal.heuristic(0, 62, 0) == goal.heuristic(0, 220, 0), "Não premiar a queda");
+        test.assertTrue(goal.heuristic(-1, 220, 0) < goal.heuristic(0, 220, 0), "Recuar melhora a rota");
+        test.assertTrue(goal.isInGoal(-4, 220, 0), "Trecho possível antes da borda");
+        test.assertFalse(goal.isInGoal(4, 220, 0), "Avançar contra o atirador não conclui o trecho");
+        test.succeed();
+    }
+
     @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_no_support", timeoutTicks = 220)
     public void noSupportTerminatesBoundedSearchAndFallsBackToFlee(GameTestHelper test) {
         // Chão plano indestrutível atrás (x=0..8, y=0) + degrau de 1 bloco na borda (x=9, y=1) + fosso de lava à frente (x=10..15).
@@ -474,6 +490,80 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
                             + String.format(java.util.Locale.ROOT, "%.2f", retreated) + " cobble=" + countCobble(nilo)
                             + " reaction=" + reaction + ")");
         });
+        // Ao sair do raio da parede, a fuga genérica não deve levá-lo de volta ao fosso.
+        seq.thenIdle(120);
+        seq.thenExecute(() -> {
+            double separation = Math.hypot(nilo.getX() - skeleton.getX(), nilo.getZ() - skeleton.getZ());
+            assertShort(test, nilo.isAlive() && countCobble(nilo) == 16
+                    && separation > ProjectileWallPlanner.MAX_SHOOTER_DISTANCE
+                    && nilo.getY() >= startBlock.getY() - 2, nilo,
+                    "Fuga sustentada sem queda ou gasto de material, separação=" + separation);
+            skeleton.discard();
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_before_draw", timeoutTicks = 120)
+    public void retreatBeforeBowDrawGoesAwayFromArcher(GameTestHelper test) {
+        floor(test, 22, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 10, 1, 6);
+        nilo.defend = true;
+        setStableLowHp(nilo);
+        double startX = nilo.getX();
+        // Isola a janela anterior à mira sem depender do tempo aleatório da IA.
+        var skeleton = aimedSkeleton(test, nilo, 19, 1, 6, 90.0F);
+        skeleton.stopUsingItem();
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> holdTask()), "Iniciar missão antes da mira");
+        var seq = test.startSequence();
+        seq.thenWaitUntil(() -> test.assertTrue(!skeleton.isUsingItem() && startX - nilo.getX() >= 1.5
+                && nilo.trace.recent(test.getLevel().getGameTime()).stream()
+                        .anyMatch(e -> e.contains("gatilho=run_away_annoying") && e.contains("executada=RunAwayFromHostilesTask")),
+                "Fugiu na direção oposta ao esqueleto antes da mira"));
+        seq.thenExecute(() -> {
+            skeleton.discard();
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_live_archer", timeoutTicks = 400)
+    public void skeletonFindsCompanionAndFiresWithoutForcedTarget(GameTestHelper test) {
+        floor(test, 22, 13);
+        var owner = player(test);
+        owner.setGameMode(net.minecraft.world.level.GameType.CREATIVE);
+        var nilo = companion(test, owner, 10, 1, 6);
+        nilo.defend = true;
+        setStableLowHp(nilo);
+        double startX = nilo.getX();
+        nilo.order(br.com.joaovt.nilo.core.CompanionBrain.Order.STAY);
+
+        // Não usar aimedSkeleton. A escolha de alvo e o disparo pertencem à IA do esqueleto.
+        var skeleton = EntityType.SKELETON.create(test.getLevel());
+        var pos = test.absolutePos(new BlockPos(19, 1, 6));
+        skeleton.moveTo(pos.getX() + 0.5, pos.getY(), pos.getZ() + 0.5, 90.0F, 0.0F);
+        skeleton.setItemSlot(EquipmentSlot.MAINHAND, new ItemStack(Items.BOW));
+        skeleton.setItemSlot(EquipmentSlot.HEAD, new ItemStack(Items.IRON_HELMET));
+        test.getLevel().addFreshEntity(skeleton);
+        test.assertTrue(!skeleton.isNoAi() && skeleton.getTarget() == null, "Esqueleto livre para escolher o alvo");
+
+        var seq = test.startSequence();
+        seq.thenWaitUntil(() -> test.assertTrue(skeleton.getTarget() == nilo && skeleton.hasLineOfSight(nilo)
+                && skeleton.isUsingItem(), "Esqueleto detectou o Nilo e puxou o arco com visão livre"));
+        // O Nilo pode sair de alcance antes de a IA escolhê-lo. Aqui o disparo é o que queremos observar.
+        seq.thenExecute(() -> {
+            setStableLowHp(nilo);
+            test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> holdTask()), "Iniciar missão em campo aberto");
+        });
+        seq.thenWaitUntil(() -> test.assertTrue(skeleton.getTarget() == nilo
+                && !test.getLevel().getEntitiesOfClass(Arrow.class, skeleton.getBoundingBox().inflate(16),
+                        arrow -> arrow.getOwner() == skeleton && !arrow.onGround()).isEmpty(),
+                "Flecha do próprio esqueleto enquanto mirava o Nilo"));
+        seq.thenWaitUntil(() -> test.assertTrue(nilo.isAlive() && startX - nilo.getX() >= 1.5
+                && nilo.trace.recent(test.getLevel().getGameTime()).stream()
+                        .anyMatch(e -> e.contains("tipo=defesa_selecao") && e.contains("executada=RunAwayFromHostilesTask")),
+                "Nilo iniciou fuga e se afastou do atirador"));
         seq.thenExecute(() -> {
             skeleton.discard();
             command(owner, "cancelar");

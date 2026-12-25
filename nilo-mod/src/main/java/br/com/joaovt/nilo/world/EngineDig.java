@@ -25,6 +25,7 @@ final class EngineDig extends Task {
     private int ticks;
     private boolean done;
     private boolean running;
+    private boolean started;
 
     EngineDig(NiloEntity nilo, ServerPlayer owner, BlockPos a, BlockPos b, boolean incidental) {
         this.nilo = nilo;
@@ -95,8 +96,12 @@ final class EngineDig extends Task {
         return WorkNote.COMPLETE;
     }
 
+    boolean didStart() { return started; }
+    boolean isRunning() { return running; }
+    BlockPos targetPos() { return min; }
+
     @Override protected void onStart() {
-        if (check() != WorkNote.COMPLETE || result() == WorkNote.COMPLETE) {
+        if (ticks >= timeout || check() != WorkNote.COMPLETE || result() == WorkNote.COMPLETE) {
             done = true;
             return;
         }
@@ -108,6 +113,7 @@ final class EngineDig extends Task {
         Predicate<BlockPos> prev = previousBreakGuard;
         nilo.getInteractionManager().setBreakGuard(pos -> canBreak(pos) && prev.test(pos));
         running = true;
+        started = true;
         controller.getBaritone().getBuilderProcess().clearArea(min, max);
     }
 

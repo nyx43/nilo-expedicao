@@ -99,6 +99,7 @@ public class MobDefenseChain extends SingleTaskChain {
       DODGE_PROJECTILE,
       RUN_AWAY_CREEPER,
       RUN_AWAY_HOSTILES,
+      RETREAT_FROM_SHOOTER,
       KILL_HOSTILE,
       PUT_OUT_FIRE,
       FORCE_FIELD_ONLY
@@ -112,7 +113,7 @@ public class MobDefenseChain extends SingleTaskChain {
       String proposedTaskName,
       Vec3 lookTarget,
       BlockPos fireBlock,
-      Entity killTarget,
+      Entity targetEntity,
       boolean runAwayIncludeSkeletons,
       boolean funky,
       boolean allowForceField
@@ -279,6 +280,15 @@ public class MobDefenseChain extends SingleTaskChain {
       if (projThreatOpt.isPresent() && player.getHealth() <= 10.0F && !hasShield(mod)) {
          ProjectileWallPlanner.ProjectileThreat threat = projThreatOpt.get();
          if (mod.getModSettings().isDodgeProjectiles()) {
+            // Ao dar o primeiro passo, a posição anterior pode virar um apoio de parede.
+            // Não interromper a saída por isso. Um tiro em voo continua tendo prioridade.
+            if (!threat.projectileInFlight() && this.mainTask instanceof RunAwayFromHostilesTask retreatTask
+                  && retreatTask.startingRetreatFrom(threat.sourceEntity())) {
+               return new DefenseProposal(
+                  DefenseAction.RETREAT_FROM_SHOOTER, 70.0F, "continue_shooter_retreat", threat.label(),
+                  RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, threat.sourceEntity(), true, false, false
+               );
+            }
             boolean wallInBackoff = this.isWallInBackoff(player);
             ProjectileWallPlanner.WallPlan wallPlan = wallInBackoff
                ? ProjectileWallPlanner.WallPlan.infeasible("backoff_" + this.lastWallAbortReason)
@@ -298,8 +308,8 @@ public class MobDefenseChain extends SingleTaskChain {
                );
             } else {
                return new DefenseProposal(
-                  DefenseAction.RUN_AWAY_HOSTILES, 70.0F, "wall_fallback_flee_" + wallPlan.failReason(), threat.label(),
-                  RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, null, true, false, false
+                  DefenseAction.RETREAT_FROM_SHOOTER, 70.0F, "wall_fallback_flee_" + wallPlan.failReason(), threat.label(),
+                  RunAwayFromHostilesTask.class.getSimpleName(), null, fireBlock, threat.sourceEntity(), true, false, false
                );
             }
          }
@@ -447,11 +457,27 @@ public class MobDefenseChain extends SingleTaskChain {
             this.setTask(runCreeper);
             this.runAwayTask = this.mainTask instanceof CustomBaritoneGoalTask active ? active : null;
          }
-         case RUN_AWAY_HOSTILES -> {
-            if ("continue_run_away".equals(proposal.trigger()) && this.runAwayTask != null && !this.runAwayTask.isFinished()) {
+         case RUN_AWAY_HOSTILES, RETREAT_FROM_SHOOTER -> {
+            // Sair do raio de planejamento da parede muda o gatilho, mas ainda é a mesma fuga.
+            if (proposal.action() == DefenseAction.RUN_AWAY_HOSTILES && proposal.runAwayIncludeSkeletons()
+                  && this.mainTask instanceof RunAwayFromHostilesTask active && active.retreatingFromShooter()) {
+               this.setTask(active);
+            } else if ("continue_run_away".equals(proposal.trigger()) && this.runAwayTask != null && !this.runAwayTask.isFinished()) {
                this.setTask(this.runAwayTask);
             } else {
-               RunAwayFromHostilesTask runHostiles = new RunAwayFromHostilesTask(DANGER_KEEP_DISTANCE, proposal.runAwayIncludeSkeletons());
+               boolean wallFallback = proposal.action() == DefenseAction.RETREAT_FROM_SHOOTER;
+               // A defesa pode ordenar fuga antes que o esqueleto comece a puxar o arco.
+               // Nesse caso a rota é horizontal, mas a primeira avaliação de parede continua livre.
+               Entity archer = wallFallback ? proposal.targetEntity() : null;
+               if (!wallFallback && proposal.runAwayIncludeSkeletons() && mod.getPlayer().getHealth() <= 10.0F) {
+                  archer = mod.getEntityTracker().getHostiles().stream()
+                     .filter(mob -> mob instanceof Skeleton && mob.isAlive() && mob.isHolding(Items.BOW)
+                        && mob.closerThan(mod.getPlayer(), DANGER_KEEP_DISTANCE))
+                     .min(Comparator.comparingDouble(mob -> mob.distanceToSqr(mod.getPlayer()))).orElse(null);
+               }
+               RunAwayFromHostilesTask runHostiles = archer != null
+                  ? RunAwayFromHostilesTask.fromShooter(DANGER_KEEP_DISTANCE, archer, wallFallback)
+                  : new RunAwayFromHostilesTask(DANGER_KEEP_DISTANCE, proposal.runAwayIncludeSkeletons());
                runHostiles.controller = mod;
                this.setTask(runHostiles);
             }
@@ -462,7 +488,7 @@ public class MobDefenseChain extends SingleTaskChain {
                this.needsChangeOnAttack = true;
             }
             this.runAwayTask = null;
-            this.lockedOnEntity = proposal.killTarget();
+            this.lockedOnEntity = proposal.targetEntity();
             if (this.lockedOnEntity != null) {
                this.setTask(new KillEntitiesTask(this.lockedOnEntity.getClass()));
             }

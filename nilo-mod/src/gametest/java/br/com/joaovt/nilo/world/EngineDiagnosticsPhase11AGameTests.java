@@ -517,7 +517,7 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
         seq.thenSucceed();
     }
 
-    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11a_real_stall", timeoutTicks = 1700)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11a_real_stall", timeoutTicks = 2000)
     public void productiveFurnaceWaitDistinguishedFromRealStallAndRecovery(GameTestHelper test) {
         floor(test, 16, 13);
         // Caixa completamente fechada de bedrock (piso, paredes e teto) para impedir fuga/escavação por > 1200 ticks.
@@ -538,21 +538,41 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
                 "Iniciar tarefa bloqueada para stall real >1200 ticks");
 
         boolean[] sawStall = {false};
+        long[] insertedTick = {-1L};
         boolean[] opened = {false};
+        int exitMinX = test.absolutePos(new BlockPos(7, 1, 5)).getX();
         test.succeedWhen(() -> {
-            var ev = nilo.trace.recent(test.getLevel().getGameTime());
+            long now = test.getLevel().getGameTime();
+            var ev = nilo.trace.recent(now);
             if (!sawStall[0] && ev.stream().anyMatch(e -> e.contains("tipo=sem_progresso") && e.contains("criterio="))) {
                 sawStall[0] = true;
             }
             assertShort(test, sawStall[0], nilo,
-                    "Stall real >1200 ticks detectado com categoria/criterio: " + nilo.trace.shortSummary(test.getLevel().getGameTime()));
-            if (!opened[0]) {
-                opened[0] = true;
-                // Recupera progresso real deslocando/liberando item para confirmar progresso_recuperado.
+                    "Stall real >1200 ticks detectado com categoria/criterio: " + nilo.trace.shortSummary(now));
+            if (insertedTick[0] < 0) {
+                insertedTick[0] = now;
+                // Fase 2 (não-falsificação): inserir item irrelevante preso na caixa NÃO pode recuperar o stall.
                 nilo.getLivingInventory().insertStack(new ItemStack(Items.COBBLESTONE, 1));
             }
+            boolean prematureRecovery = ev.stream().anyMatch(e -> e.contains("tipo=progresso_recuperado"));
+            if (!opened[0]) {
+                assertShort(test, !prematureRecovery, nilo,
+                        "Item irrelevante dentro da caixa fechada não pode emitir progresso_recuperado");
+                if (now >= insertedTick[0] + 45) {
+                    opened[0] = true;
+                    // Fase 3 (recuperação real): abre a parede leste para o Nilo caminhar rumo ao destino.
+                    for (int x = 6; x <= 7; x++) {
+                        test.setBlock(x, 1, 5, Blocks.AIR);
+                        test.setBlock(x, 2, 5, Blocks.AIR);
+                    }
+                }
+                assertShort(test, false, nilo, "Aguardando janela de 45 ticks após item irrelevante antes de abrir saída");
+            }
             boolean recovered = ev.stream().anyMatch(e -> e.contains("tipo=progresso_recuperado"));
-            assertShort(test, recovered, nilo, "Recuperação de progresso emitida após sair do stall");
+            boolean leftBox = nilo.blockPosition().getX() >= exitMinX;
+            assertShort(test, recovered && leftBox, nilo,
+                    "Recuperação real exige progresso_recuperado e saída da caixa (recovered="
+                            + recovered + " leftBox=" + leftBox + ")");
             command(owner, "cancelar");
         });
     }

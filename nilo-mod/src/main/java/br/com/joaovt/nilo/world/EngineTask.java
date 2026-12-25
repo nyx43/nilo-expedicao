@@ -1,26 +1,36 @@
 package br.com.joaovt.nilo.world;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
+import java.util.Map;
 import java.util.function.Function;
 
 import br.com.joaovt.nilo.core.CompanionBrain.Order;
-import net.minecraft.nbt.CompoundTag;
+
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.automaton.api.IBaritone;
 import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import com.player2.playerengine.automaton.api.pathing.calc.IPath;
 import com.player2.playerengine.automaton.api.utils.BetterBlockPos;
+import com.player2.playerengine.chains.FoodChain;
+import com.player2.playerengine.chains.MLGBucketFallChain;
+import com.player2.playerengine.chains.MobDefenseChain;
+import com.player2.playerengine.chains.WorldSurvivalChain;
 import com.player2.playerengine.player2api.Character;
+import com.player2.playerengine.tasks.ResourceTask;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.base.TaskChain;
 import com.player2.playerengine.tasks.construction.DestroyBlockTask;
 import com.player2.playerengine.tasks.container.SmeltInFurnaceTask;
 import com.player2.playerengine.tasks.resources.MineAndCollectTask;
 import com.player2.playerengine.util.EngineDiagnosticListener;
-import java.util.ArrayDeque;
-import java.util.Locale;
+
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -61,10 +71,7 @@ final class EngineTask implements CompanionTask {
     private String lastChainName = "";
     private String lastAction = "";
     private String lastDecision = "";
-    private BlockPos lastProgressPos;
-    private int lastProgressAge;
-    private int lastProgressItems = -1;
-    private boolean reportedStall;
+    private final UsefulProgressTracker progressTracker = new UsefulProgressTracker();
     private int nextSample;
     private BlockPos lastBreakDenyPos;
     private String lastBreakDenyReason = "-";
@@ -475,7 +482,7 @@ final class EngineTask implements CompanionTask {
         if (rootTask instanceof EnchantDiamondKit kit && kit.controller != null && age % 20 == 0) {
             kit.observeProgress(age);
         }
-        observeGenericProgress(chainName, action, decision, threat, routeState, logicalTarget);
+        observeGenericProgress(activeChain, action, decision, threat, routeState, logicalTarget);
         String leaf = tasks.isEmpty() ? chainName : summarizeTask(tasks.getLast());
         String phase = describeMilestone(chainName, leaf);
         if (phase != null && !phase.equals(lastRecordedPhase)) {
@@ -510,43 +517,68 @@ final class EngineTask implements CompanionTask {
         return activeMiningTarget;
     }
 
-    private void observeGenericProgress(String chainName, String action, String decision, String threat,
+    private void observeGenericProgress(TaskChain activeChain, String action, String decision, String threat,
                                         String routeState, BlockPos logicalTarget) {
         if (age % 20 != 0) return;
         BlockPos pos = nilo.blockPosition();
-        int itemCount = 0;
-        for (ItemStack stack : engineBag.main) {
-            if (!stack.isEmpty()) itemCount += stack.getCount();
-        }
-        boolean moved = lastProgressPos == null || pos.distManhattan(lastProgressPos) >= 2;
-        boolean changedItems = itemCount != lastProgressItems;
-        if (moved || changedItems) {
-            if (reportedStall) {
-                nilo.trace.event(nilo, "progresso_recuperado",
-                        "aposTicks=" + (age - lastProgressAge) + " cadeia=" + chainName + " ação=" + action
-                                + " motivo=" + (moved ? "deslocou" : "itens"),
-                        threat == null ? "-" : threat);
-            }
-            lastProgressPos = pos.immutable();
-            lastProgressItems = itemCount;
-            lastProgressAge = age;
-            reportedStall = false;
+        String chainName = activeChain.getName();
+        boolean smeltingActive = isFurnaceActivelySmelting();
+        var interaction = nilo.getInteractionManager();
+        BlockPos breakingPos = interaction.getActiveMiningPos();
+        int breakingPct = breakingPos == null ? 0 : Math.round(interaction.getMiningProgress(breakingPos) * 100.0F);
+        var obs = progressTracker.observe(new UsefulProgressTracker.Sample(
+                age, pos, mandatoryInterruption(activeChain), logicalTarget,
+                smeltingActive, breakingPos, breakingPct, targetStock(activeChain.getTasks(), engineBag.main)));
+
+        if (obs.status() == UsefulProgressTracker.Status.RECOVERED) {
+            nilo.trace.event(nilo, "progresso_recuperado",
+                    "aposTicks=" + obs.stalledTicks() + " cadeia=" + chainName + " ação=" + action
+                            + " motivo=" + obs.reason() + " indicador=progresso_util",
+                    threat == null ? "-" : threat);
             return;
         }
-        if (!reportedStall && age - lastProgressAge >= MissionTrace.WINDOW) {
-            reportedStall = true;
+        if (obs.status() == UsefulProgressTracker.Status.STALLED) {
             String actualThreat = threat != null ? threat : nearestThreat();
             String category = classifyStall(action, decision, routeState);
             String criterion = describeStallCriterion(category, routeState, logicalTarget);
             nilo.trace.event(nilo, "sem_progresso",
                     "categoria=" + category + " criterio=" + criterion
-                            + " ticksSemAvanco=" + (age - lastProgressAge)
+                            + " indicador=progresso_util"
+                            + " ticksSemAvanco=" + obs.stalledTicks()
                             + " cadeia=" + chainName + " ação=" + action
                             + " alvo=" + (logicalTarget == null ? "-" : "(" + logicalTarget.toShortString() + ")")
                             + " rota=" + routeState + " decisão=" + decision,
                     actualThreat);
-            nilo.trace.dump(nilo, "sem progresso por " + MissionTrace.WINDOW + " ticks (" + category + ")");
+            nilo.trace.dump(nilo, "sem progresso por " + UsefulProgressTracker.STALL_WINDOW_TICKS + " ticks (" + category + ")");
         }
+    }
+
+    static boolean mandatoryInterruption(TaskChain chain) {
+        return chain instanceof MobDefenseChain || chain instanceof FoodChain
+                || chain instanceof MLGBucketFallChain || chain instanceof WorldSurvivalChain;
+    }
+
+    // Amostra por tipo, incluindo zero quando o produto ainda não está na mochila.
+    static Map<Integer, Integer> targetStock(List<Task> tasks, List<ItemStack> inventory) {
+        Map<Integer, Integer> counts = null;
+        for (Task task : tasks) {
+            if (!(task instanceof ResourceTask resource)) continue;
+            if (counts == null) counts = new HashMap<>();
+            for (var target : resource.getItemTargets()) {
+                if (target == null) continue;
+                for (var item : target.getMatches()) {
+                    if (item != null) counts.put(BuiltInRegistries.ITEM.getId(item), 0);
+                }
+            }
+        }
+        if (counts == null || counts.isEmpty()) return Map.of();
+        for (ItemStack stack : inventory) {
+            if (stack.isEmpty()) continue;
+            int id = BuiltInRegistries.ITEM.getId(stack.getItem());
+            Integer count = counts.get(id);
+            if (count != null) counts.put(id, count + stack.getCount());
+        }
+        return counts;
     }
 
     private String classifyStall(String action, String decision, String routeState) {
@@ -889,7 +921,7 @@ final class EngineTask implements CompanionTask {
         ServerPlayer permissions = refreshPermissions(actor);
         nilo.getInteractionManager().update();
         if (!nilo.workingOn(this)) return;
-        ore.owner(permissions);
+        ore.prepareTick(permissions);
         torchRestock.owner(permissions);
         controller.serverTick();
         if (stopping || !nilo.workingOn(this) || !nilo.isAlive()) return;
