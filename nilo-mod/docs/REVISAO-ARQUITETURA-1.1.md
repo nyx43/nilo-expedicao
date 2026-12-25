@@ -56,11 +56,10 @@ Este documento registra a pesquisa em código-fonte, documentação e issues de 
 
 ## 3. Diretrizes concretas derivadas para as próximas subfases
 
-1. **`1.1B` (Defesa contra projéteis — agora, após o commit da base):**
-   - Aplicar o ciclo **observar → propor → escolher → validar → executar → confirmar → atualizar estado** localmente em `MobDefenseChain` e `ProjectileProtectionWallTask`.
-   - Corrigir `ProjectileProtectionWallTask.isEqual()`, `MobDefenseChain.onTaskFinish()`, `Mth.floor()` em coordenadas negativas, `getPitch()` com `-(y + eyeHeight)`, limite explícito na busca de apoio (sem recursão cega), uso efetivo do temporizador, verificação de material utilizável na barra rápida, linha de tiro/alcance, confirmação no estado do servidor e fallback rápido para fuga/escudo/esquiva quando a parede for recusada, tardia ou inviável.
-   - Evitar efeitos colaterais desnecessários durante `getPriority()`, preservando a rapidez de reação em 1 tick para escudo/fuga/esquiva.
-2. **`1.1C` (Mineração, oportunidades e progresso útil):**
+1. **`1.1B` e `1.1B.1` (Defesa contra projéteis — concluídas e consolidadas em `5864c80` e `6eb658b`):**
+   - Aplicado o ciclo **observar → propor → escolher → validar → executar → confirmar → atualizar estado** localmente em `MobDefenseChain` e `ProjectileProtectionWallTask`.
+   - Na `1.1B.1` (`6eb658b`), adicionada previsão compartilhada de trajetória (`ProjectileHelper.predictThreat`), publicação `volatile` + `List.copyOf` em `EntityTracker`, backoff de veto limpo só na execução vencedora, correção de `alreadyCovered` / `isDodgeProjectiles=false` em `MobDefenseChain` e uso de centro do bloco `(x + 0.5, y, z + 0.5)` em `GoalDodgeProjectiles`. O acompanhamento estrutural de fuga confinada (`B2`) está em [PENDENCIAS-1.1.md](PENDENCIAS-1.1.md).
+2. **`1.1C` (Mineração, oportunidades e progresso útil — em andamento; ver [PENDENCIAS-1.1.md](PENDENCIAS-1.1.md)):**
    - Retirar mutação prematura de orçamento/prazo/blacklist (`detoursLeft--`, `detourUntil`, `failedUntil`) de `EngineOre.getPriority()` (mover o débito para o primeiro início efetivo, como já feito em `EngineTorchRestock`). **Evidência reproduzida em disputa controlada** (cadeia de controle prio `60.0` vencendo `EngineOre` prio `51.0`, seguida de cancelamento antes do 1º tick): `detoursLeft` caiu de `12` para `11`, `detourUntil` foi armado para `105` (`tick + 100`), `taskInstalled=true`, e o cancelamento marcou o minério em `failedUntil=1207` (`+1200` ticks) com o bloco de `IRON_ORE` intacto.
    - Reforçar a detecção de estagnação em `EngineTask.observeGenericProgress()` para não ser mascarada por zigue-zague `>= 2` blocos ou troca de itens sem ganho real.
 3. **`1.1E` / `1.1E.2` (Desempenho e refatoração gradual):**
