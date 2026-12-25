@@ -1,5 +1,7 @@
 # Nilo · Pendências conhecidas e guia de execução
 
+> [Testes com João](TESTES-COM-JOAO.md) vale também para as seções 10 e 14. Confirmar somente o espectador deixa a preparação incompleta.
+
 > **Estado em 25/12 após `ae8ecc3`**. A tabela e a seção 15 registram a revisão integrada. As seções anteriores preservam o diagnóstico de cada época. O protótipo da seção 13 já foi integrado. Não reaplicar o patch.
 
 > **Atualização da auditoria isolada de 25/12 — seção 12.** Três rodadas, 7.200 ticks de uma entidade com motor ativo. A publicação parcial do scanner ultrapassou o limite regional de 40 posições por tipo e gerou cópias repetidas. Para quem trabalha na 1.1C, consultar AU2 antes de alterar a escolha de picaretas. Evidências medidas e propostas de teste no fim do arquivo. O levantamento original e a ordem de execução da 1.1C foram preservados.

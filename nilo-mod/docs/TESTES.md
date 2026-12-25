@@ -1,5 +1,7 @@
 # Validação do Nilo 0.4.0
 
+> Consulte primeiro [Testes com João](TESTES-COM-JOAO.md) para as condições de participação, comandos e monitor. Este arquivo registra validações históricas.
+
 Veja a [validação da rodada 15](VALIDACAO-15.md) para os testes de cliente e os limites das partidas no End.
 
 Minecraft Java 1.21.1, JDK 21 e Fabric em ambientes descartáveis. O cliente usa Loader 0.19.3 e o servidor local usa Loader 0.20.1. O GameTest usa Loader 0.19.3 e gerador normal, com blocos controlados. As sessões anteriores na savana incluíram uma cópia do Fabulously Optimized. Na rodada 12, usamos apenas Nilo e Fabric API, com viagens em velocidade normal e acelerada. Todos os perfis e mundos pessoais permaneceram intactos.

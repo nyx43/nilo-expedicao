@@ -6,7 +6,7 @@ Comece por [CONTEXTO.md](CONTEXTO.md) e pelo estado de `./nilo equipe` na cópia
 
 O alvo atual é Minecraft Java 1.21.1 com Fabric e JDK 21. O JavaScript original é um projeto separado. Os testes usam ambientes temporários e mundo normal. Não toque nos mundos ou perfis pessoais. O dono quer conservar a cota. Perto de 10% na janela mais apertada, termine o passo seguro em andamento, salve o contexto e pause. Não faça trocas automáticas de conta, resgates de limite nem tentativas sem fim.
 
-Em todo ensaio de gameplay com o Nilo, abra o cliente na área de trabalho do usuário e confirme a câmera em modo espectador antes de começar a missão. Deixe a janela visível para o usuário acompanhar.
+Antes de qualquer teste, apresente o roteiro e aguarde o sinal de João para o lote. Em jogo, confirme cliente visível, comandos de teste para João, controle do Nilo correto e monitor de progresso e decisões funcionando. Espectador sozinho é insuficiente. Se faltar algo, prepare o recurso ou combine a limitação com João antes de dar a ordem. Leia [Testes com João](docs/TESTES-COM-JOAO.md) antes de preparar a sessão. Esta orientação se aplica também à validação abaixo.
 
 ## Integração com o PlayerEngine
 

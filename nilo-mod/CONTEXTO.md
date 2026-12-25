@@ -1,5 +1,7 @@
 # Retomada do Nilo
 
+> **Antes de testar** · Antes de qualquer teste, apresente o roteiro e aguarde o sinal de João para o lote. Em jogo, confirme cliente visível, comandos de teste para João, controle do Nilo correto e monitor de progresso e decisões funcionando. Espectador sozinho é insuficiente. Se faltar algo, prepare o recurso ou combine a limitação com João antes de dar a ordem. [Roteiro de participação](docs/TESTES-COM-JOAO.md). As referências antigas a espectador descrevem só a observação.
+
 ## 25/12/2026 • Revisão integrada após `c29d2d4`
 
 `c62cf43` limita o scanner, separa a busca por portal de cada missão e encerra ouvintes no descarregamento. `ae8ecc3` inclui as proteções de mineração e fuga, a seleção de picareta e a fabricação de tochas. O fork foi reconstruído. Passaram 132 JUnit, 274 GameTests e 10 testes do painel. Ver [pendências, seção 15](docs/PENDENCIAS-1.1.md) antes de retomar. As contagens mais antigas são históricas.
