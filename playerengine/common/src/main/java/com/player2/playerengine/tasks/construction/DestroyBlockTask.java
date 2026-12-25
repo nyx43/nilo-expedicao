@@ -43,6 +43,7 @@ public class DestroyBlockTask extends Task implements ITaskRequiresGrounded {
          return null;
       } else if (builder.isPaused()) {
          this.failed = true;
+         this.emitRejected("builder_pausado");
          builder.onLostControl();
          return null;
       } else {
@@ -53,6 +54,7 @@ public class DestroyBlockTask extends Task implements ITaskRequiresGrounded {
             this.calcFailures++;
             if (this.calcFailures >= MAX_CALC_FAILURES) {
                this.failed = true;
+               this.emitRejected("calc_falhou_" + this.calcFailures);
                builder.onLostControl();
                return null;
             }
@@ -60,6 +62,15 @@ public class DestroyBlockTask extends Task implements ITaskRequiresGrounded {
          this.setDebugState("Automatone is breaking the block.");
          return null;
       }
+   }
+
+   private void emitRejected(String reason) {
+      com.player2.playerengine.util.EngineDiagnosticListener listener = this.controller.getDiagnosticListener();
+      if (listener == null) return;
+      String blockId = this.controller.getWorld() != null && this.controller.getWorld().isLoaded(this.pos)
+         ? net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(this.controller.getWorld().getBlockState(this.pos).getBlock()).toString()
+         : "desconhecido";
+      listener.onTargetRejected(this.pos, blockId, reason, 0);
    }
 
    @Override

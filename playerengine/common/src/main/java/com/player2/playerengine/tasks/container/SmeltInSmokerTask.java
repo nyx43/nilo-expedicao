@@ -98,8 +98,17 @@ public class SmeltInSmokerTask extends ResourceTask {
                }
             }
 
-            if (this.smokerPos == null || !controller.getWorld().getBlockState(this.smokerPos).is(Blocks.SMOKER)) {
-               Optional<BlockPos> nearestSmoker = controller.getBlockScanner().getNearestBlock(Blocks.SMOKER);
+            if (this.smokerPos == null
+               || !controller.getWorld().isLoaded(this.smokerPos)
+               || !controller.canAccessFurnace(this.smokerPos)
+               || !controller.getWorld().getBlockState(this.smokerPos).is(Blocks.SMOKER)) {
+               this.smokerPos = null;
+               Optional<BlockPos> nearestSmoker = controller.getBlockScanner().getNearestBlock(
+                  pos -> controller.getWorld().isLoaded(pos)
+                     && controller.canAccessFurnace(pos)
+                     && controller.getWorld().getBlockState(pos).is(Blocks.SMOKER),
+                  Blocks.SMOKER
+               );
                if (!nearestSmoker.isPresent()) {
                   if (controller.getItemStorage().hasItem(Items.SMOKER)) {
                      this.setDebugState("Placing smoker.");
@@ -119,18 +128,27 @@ public class SmeltInSmokerTask extends ResourceTask {
                )) {
                this.setDebugState("Going to smoker.");
                return new GetCloseToBlockTask(this.smokerPos);
+            } else if (!controller.getWorld().isLoaded(this.smokerPos) || !controller.canAccessFurnace(this.smokerPos)) {
+               this.smokerPos = null;
+               this.setDebugState("Smoker access denied.");
+               return null;
             } else if (controller.getWorld().getBlockEntity(this.smokerPos) instanceof AbstractFurnaceBlockEntity smoker) {
                ItemStack outputStack = smoker.getItem(2);
                if (!outputStack.isEmpty()) {
                   this.setDebugState("Taking smoked items.");
                   LivingEntityInventory playerInv = ((IInventoryProvider)controller.getEntity()).getLivingInventory();
-                  if (!playerInv.insertStack(outputStack)) {
+                  ItemStack remaining = outputStack.copy();
+                  playerInv.insertStack(remaining);
+                  int moved = outputStack.getCount() - remaining.getCount();
+                  if (moved > 0) {
+                     smoker.setItem(2, remaining);
+                     smoker.setChanged();
+                     controller.getItemStorage().registerSlotAction();
+                  }
+                  if (!remaining.isEmpty()) {
                      this.setDebugState("Inventory full.");
                      return null;
                   }
-
-                  smoker.setItem(2, ItemStack.EMPTY);
-                  smoker.setChanged();
                }
 
                if (this.isSmelting) {

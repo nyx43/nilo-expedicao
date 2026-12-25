@@ -100,13 +100,13 @@ public class WorldSurvivalChain extends SingleTaskChain {
             if (this.isStuckInNetherPortal()) {
                if (!this.pausedForPortal) {
                   this.pausedForPortal = true;
-                  mod.getExtraBaritoneSettings().setInteractionPaused(true);
+                  mod.getExtraBaritoneSettings().setInteractionPaused(this, true);
                }
             } else {
                this.portalStuckTimer.reset();
                if (this.pausedForPortal) {
                   this.pausedForPortal = false;
-                  mod.getExtraBaritoneSettings().setInteractionPaused(false);
+                  mod.getExtraBaritoneSettings().setInteractionPaused(this, false);
                }
             }
 
@@ -195,6 +195,10 @@ public class WorldSurvivalChain extends SingleTaskChain {
 
    @Override
    protected void onStop() {
+      if (this.pausedForPortal && this.controller != null) {
+         this.pausedForPortal = false;
+         this.controller.getExtraBaritoneSettings().setInteractionPaused(this, false);
+      }
       super.onStop();
    }
 }

@@ -1,11 +1,9 @@
 package com.player2.playerengine.tasks.movement;
 
 import com.player2.playerengine.PlayerEngineController;
-import com.player2.playerengine.multiversion.FoodComponentWrapper;
-import com.player2.playerengine.multiversion.item.ItemVer;
 import com.player2.playerengine.tasks.base.Task;
-import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.helpers.LookHelper;
+import com.player2.playerengine.util.helpers.FoodHelper;
 import com.player2.playerengine.util.progresscheck.MovementProgressChecker;
 import com.player2.playerengine.automaton.api.pathing.goals.Goal;
 import com.player2.playerengine.automaton.utils.BlockStateInterface;
@@ -15,6 +13,7 @@ import com.player2.playerengine.automaton.pathing.movement.MovementHelper;
 import java.util.Optional;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.LivingEntity;
@@ -64,13 +63,12 @@ public class EscapeFromLavaTask extends CustomBaritoneGoalTask {
       PlayerEngineController mod = this.controller;
       mod.getInputControls().hold(Input.JUMP);
       mod.getInputControls().hold(Input.SPRINT);
-      Optional<Item> food = this.calculateFood(mod);
+      Optional<ItemStack> food = this.calculateFood(mod);
       if (food.isPresent() && mod.getBaritone().getEntityContext().hungerManager().getFoodLevel() < 20) {
          if (mod.getPlayer().isBlocking()) {
             mod.log("want to eat, trying to stop shielding...");
             mod.getInputControls().release(Input.CLICK_RIGHT);
-         } else {
-            mod.getSlotHandler().forceEquipItem(new ItemTarget(food.get()), true);
+         } else if (mod.getSlotHandler().forceEquipMatchingStack(stack -> ItemStack.isSameItemSameComponents(stack, food.get()))) {
             mod.getInputControls().hold(Input.CLICK_RIGHT);
          }
       }
@@ -126,19 +124,19 @@ public class EscapeFromLavaTask extends CustomBaritoneGoalTask {
       return super.onTick();
    }
 
-   private Optional<Item> calculateFood(PlayerEngineController mod) {
-      Item bestFood = null;
+   private Optional<ItemStack> calculateFood(PlayerEngineController mod) {
+      ItemStack bestFood = null;
       double bestFoodScore = Double.NEGATIVE_INFINITY;
       LivingEntity player = mod.getPlayer();
       float hunger = player != null ? mod.getBaritone().getEntityContext().hungerManager().getFoodLevel() : 20.0F;
       float saturation = player != null ? mod.getBaritone().getEntityContext().hungerManager().getSaturationLevel() : 20.0F;
 
-      for (ItemStack stack : mod.getItemStorage().getItemStacksPlayerInventory(true)) {
-         if (ItemVer.isFood(stack) && stack.getItem() != Items.SPIDER_EYE) {
+      for (ItemStack stack : mod.getInventory().main) {
+         if (FoodHelper.foodForEating(stack, true) != null && !FoodHelper.isReservedForDelivery(mod, stack)) {
             float score = getScore(stack, hunger, saturation);
             if (score > bestFoodScore) {
                bestFoodScore = score;
-               bestFood = stack.getItem();
+               bestFood = stack;
             }
          }
       }
@@ -147,12 +145,12 @@ public class EscapeFromLavaTask extends CustomBaritoneGoalTask {
    }
 
    private static float getScore(ItemStack stack, float hunger, float saturation) {
-      FoodComponentWrapper food = ItemVer.getFoodComponent(stack.getItem());
+      var food = stack.get(DataComponents.FOOD);
 
       assert food != null;
 
-      float hungerIfEaten = Math.min(hunger + food.getHunger(), 20.0F);
-      float saturationIfEaten = Math.min(hungerIfEaten, saturation + food.getSaturationModifier());
+      float hungerIfEaten = Math.min(hunger + food.nutrition(), 20.0F);
+      float saturationIfEaten = Math.min(hungerIfEaten, saturation + food.saturation());
       float gainedSaturation = saturationIfEaten - saturation;
       float hungerNotFilled = 20.0F - hungerIfEaten;
       float saturationGoodScore = gainedSaturation * 10.0F;

@@ -22,7 +22,7 @@ public final class ShieldHelper {
       }
 
       if (entity.isUsingItem()) {
-         return entity.getUsedItemHand() == InteractionHand.OFF_HAND;
+         return entity.getUsedItemHand() == InteractionHand.OFF_HAND && entity.getUseItem().is(Items.SHIELD);
       }
 
       entity.startUsingItem(InteractionHand.OFF_HAND);
@@ -31,7 +31,8 @@ public final class ShieldHelper {
 
    public static void lowerShield(PlayerEngineController mod) {
       LivingEntity entity = mod.getEntity();
-      if (entity != null && entity.isUsingItem() && entity.getUsedItemHand() == InteractionHand.OFF_HAND) {
+      if (entity != null && entity.isUsingItem() && entity.getUsedItemHand() == InteractionHand.OFF_HAND
+         && entity.getUseItem().is(Items.SHIELD)) {
          entity.stopUsingItem();
       }
    }

@@ -549,6 +549,14 @@ public class MineAndCollectTask extends ResourceTask {
       }
 
       private void rejectTarget(PlayerEngineController mod, BlockPos target, String reason) {
+         int stalledTicks = this.progressChecker.ticksSinceProgress(mod);
+         com.player2.playerengine.util.EngineDiagnosticListener listener = mod.getDiagnosticListener();
+         if (listener != null) {
+            String blockId = mod.getWorld() != null && mod.getWorld().isLoaded(target)
+               ? net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(mod.getWorld().getBlockState(target).getBlock()).toString()
+               : "desconhecido";
+            listener.onTargetRejected(target, blockId, reason, stalledTicks);
+         }
          int tick = mod.getWorld().getServer().getTickCount();
          this.stalledUntil.put(target, tick + STALLED_TARGET_COOLDOWN_TICKS);
          mod.getBlockScanner().requestBlockUnreachable(target, 1);
@@ -584,6 +592,13 @@ public class MineAndCollectTask extends ResourceTask {
             this.progressChecker.reset();
             this.lateralFeet = null;
             this.activeDestroyTask = null;
+            com.player2.playerengine.util.EngineDiagnosticListener listener = this.controller.getDiagnosticListener();
+            if (listener != null) {
+               String blockId = this.controller.getWorld() != null && this.controller.getWorld().isLoaded(newPos)
+                  ? net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(this.controller.getWorld().getBlockState(newPos).getBlock()).toString()
+                  : "desconhecido";
+               listener.onMiningTarget(newPos, blockId, "MineOrCollectTask", "-");
+            }
          }
 
          this.miningPos = newPos;

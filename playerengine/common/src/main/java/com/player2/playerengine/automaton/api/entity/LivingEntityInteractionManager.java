@@ -164,11 +164,14 @@ public class LivingEntityInteractionManager {
    public void processBlockBreakingAction(BlockPos pos, Action action, Direction direction, int worldHeight, int i) {
       if (this.livingEntity.getEyePosition().distanceToSqr(Vec3.atCenterOf(pos)) > Mth.square((double)6.0F)) {
          this.method_41250(pos, false, i, "too far");
+         this.emitBreak(pos, "recusada", "fora_alcance", 0.0F, false, null);
       } else if (pos.getY() >= worldHeight) {
          this.method_41250(pos, false, i, "too high");
+         this.emitBreak(pos, "recusada", "fora_altura", 0.0F, false, null);
       } else if (action == Action.START_DESTROY_BLOCK) {
          if (!this.breakGuard.test(pos)) {
             this.method_41250(pos, false, i, "blocked by break guard");
+            this.emitBreak(pos, "recusada", "guarda", 0.0F, false, null);
             return;
          }
          if (this.isCreative()) {
@@ -197,12 +200,15 @@ public class LivingEntityInteractionManager {
             this.world.destroyBlockProgress(this.livingEntity.getId(), pos, j);
             this.method_41250(pos, true, i, "actual start of destroying");
             this.blockBreakingProgress = j;
+            this.emitBreakState(pos, blockState, "iniciada", "-", f, this.canHarvest(blockState, this.livingEntity.getMainHandItem()), null);
          }
       } else if (action == Action.STOP_DESTROY_BLOCK) {
          if (!this.breakGuard.test(pos)) {
+            float prevProg = this.blockBreakingProgress >= 0 ? this.blockBreakingProgress / 10.0F : 0.0F;
             this.mining = false;
             this.world.destroyBlockProgress(this.livingEntity.getId(), pos, -1);
             this.method_41250(pos, false, i, "blocked by break guard");
+            this.emitBreak(pos, "recusada", "guarda", prevProg, false, null);
             return;
          }
          if (pos.equals(this.miningPos)) {
@@ -228,6 +234,7 @@ public class LivingEntityInteractionManager {
 
          this.method_41250(pos, true, i, "stopped destroying");
       } else if (action == Action.ABORT_DESTROY_BLOCK) {
+         float lastProg = this.blockBreakingProgress >= 0 ? this.blockBreakingProgress / 10.0F : 0.0F;
          this.mining = false;
          if (!Objects.equals(this.miningPos, pos)) {
             LOGGER.warn("Mismatch in destroy block pos: {} {}", this.miningPos, pos);
@@ -237,6 +244,7 @@ public class LivingEntityInteractionManager {
 
          this.world.destroyBlockProgress(this.livingEntity.getId(), pos, -1);
          this.method_41250(pos, true, i, "aborted destroying");
+         this.emitBreak(pos, "abandonada", "abortada", lastProg, false, null);
       }
    }
 
@@ -299,6 +307,35 @@ public class LivingEntityInteractionManager {
    private java.util.function.Predicate<BlockPos> breakGuard = pos -> true;
    private java.util.function.Predicate<BlockPos> placeGuard = pos -> true;
    private java.util.function.BiConsumer<BlockPos, BlockState> breakPostHook;
+   private com.player2.playerengine.util.EngineDiagnosticListener diagnosticListener;
+   private boolean suppressBuildDiagnostic;
+
+   public void setDiagnosticListener(com.player2.playerengine.util.EngineDiagnosticListener listener) {
+      this.diagnosticListener = listener;
+   }
+
+   public com.player2.playerengine.util.EngineDiagnosticListener getDiagnosticListener() {
+      return this.diagnosticListener;
+   }
+
+   public void setSuppressBuildDiagnostic(boolean suppress) {
+      this.suppressBuildDiagnostic = suppress;
+   }
+
+   private void emitBreak(BlockPos pos, String stage, String reason, float progress, boolean canHarvest, @Nullable String brokenToolId) {
+      if (this.diagnosticListener == null) return;
+      BlockState state = this.world != null && this.world.isLoaded(pos) ? this.world.getBlockState(pos) : null;
+      this.emitBreakState(pos, state, stage, reason, progress, canHarvest, brokenToolId);
+   }
+
+   private void emitBreakState(BlockPos pos, @Nullable BlockState state, String stage, String reason, float progress, boolean canHarvest, @Nullable String brokenToolId) {
+      com.player2.playerengine.util.EngineDiagnosticListener listener = this.diagnosticListener;
+      if (listener == null) return;
+      String blockId = state == null ? "desconhecido" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+      ItemStack held = this.livingEntity.getMainHandItem();
+      String toolId = held.isEmpty() ? "minecraft:air" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(held.getItem()).toString();
+      listener.onBlockBreak(pos, blockId, stage, reason, toolId, progress, canHarvest, brokenToolId);
+   }
 
    public void setBreakGuard(java.util.function.Predicate<BlockPos> guard) {
       this.breakGuard = guard == null ? pos -> true : guard;
@@ -321,17 +358,24 @@ public class LivingEntityInteractionManager {
    }
 
    public boolean tryBreakBlock(BlockPos pos) {
-      if (this.world != this.livingEntity.level() || !this.breakGuard.test(pos)) {
+      if (this.world != this.livingEntity.level()) {
+         this.emitBreak(pos, "recusada", "dimensao", 0.0F, false, null);
+         return false;
+      }
+      if (!this.breakGuard.test(pos)) {
+         this.emitBreak(pos, "recusada", "guarda", 0.0F, false, null);
          return false;
       }
       BlockState blockState = this.world.getBlockState(pos);
       if (blockState.getDestroySpeed(this.world, pos) < 0.0F) {
+         this.emitBreakState(pos, blockState, "recusada", "indestrutivel", 0.0F, false, null);
          return false;
       }
       BlockEntity blockEntity = this.world.getBlockEntity(pos);
       Block block = blockState.getBlock();
       if (block instanceof GameMasterBlock) {
          this.world.sendBlockUpdated(pos, blockState, blockState, 3);
+         this.emitBreakState(pos, blockState, "recusada", "game_master", 0.0F, false, null);
          return false;
       } else {
          this.world.gameEvent(GameEvent.BLOCK_DESTROY, pos, Context.of(this.livingEntity, blockState));
@@ -344,17 +388,32 @@ public class LivingEntityInteractionManager {
          }
 
          if (this.isCreative()) {
+            if (bl) {
+               this.emitBreakState(pos, blockState, "concluida", "-", 1.0F, true, null);
+            }
             return true;
          } else {
             ItemStack itemStack = this.livingEntity.getMainHandItem();
             ItemStack itemStack2 = itemStack.copy();
             boolean canHarvest = this.canHarvest(blockState, itemStack2);
             itemStack.getItem().mineBlock(itemStack, this.world, blockState, pos, this.livingEntity);
+            String brokenToolId = null;
+            if (this.diagnosticListener != null && !itemStack2.isEmpty() && itemStack2.isDamageableItem()
+               && this.livingEntity.getMainHandItem().isEmpty()) {
+               brokenToolId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack2.getItem()).toString();
+            }
             if (bl && canHarvest && this.world.getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_DOBLOCKDROPS)) {
                Block.dropResources(blockState, this.world, pos, blockEntity, this.livingEntity, itemStack2);
             }
             if (this.livingEntity instanceof IHungerManagerProvider hp) {
                hp.getHungerManager().addExhaustion(0.005F);
+            }
+            if (bl) {
+               String toolId = itemStack2.isEmpty() ? "minecraft:air" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(itemStack2.getItem()).toString();
+               if (this.diagnosticListener != null) {
+                  String blockId = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(blockState.getBlock()).toString();
+                  this.diagnosticListener.onBlockBreak(pos, blockId, "concluida", "-", toolId, 1.0F, canHarvest, brokenToolId);
+               }
             }
 
             return true;
@@ -565,11 +624,21 @@ public class LivingEntityInteractionManager {
 
    public InteractionResult interactBlock(LivingEntity player, Level world, ItemStack stack, InteractionHand hand, BlockHitResult hitResult) {
       BlockPos blockPos = hitResult.getBlockPos();
+      boolean trackBuild = this.diagnosticListener != null && !this.suppressBuildDiagnostic
+         && !stack.isEmpty() && stack.getItem() instanceof net.minecraft.world.item.BlockItem;
       if (player != this.livingEntity || world != player.level() || !this.placeGuard.test(blockPos)) {
+         if (trackBuild) {
+            BlockState baseState = world.isLoaded(blockPos) ? world.getBlockState(blockPos) : null;
+            BlockPos placeTarget = baseState != null && baseState.canBeReplaced() ? blockPos : blockPos.relative(hitResult.getDirection());
+            this.emitInteractBuild(world, placeTarget, blockPos, hitResult, stack, "recusada", "FAIL");
+         }
          return InteractionResult.FAIL;
       }
       BlockState blockState = world.getBlockState(blockPos);
       if (!blockState.getBlock().isEnabled(world.enabledFeatures())) {
+         if (trackBuild) {
+            this.emitInteractBuild(world, blockPos, blockPos, hitResult, stack, "recusada", "FAIL");
+         }
          return InteractionResult.FAIL;
       } else {
          BlockPos placeTarget = blockState.canBeReplaced() ? blockPos : blockPos.relative(hitResult.getDirection());
@@ -588,8 +657,13 @@ public class LivingEntityInteractionManager {
          if (!stack.isEmpty()) {
             if (!this.placeGuard.test(blockPos)
                || (!placeTarget.equals(blockPos) && !this.placeGuard.test(placeTarget))) {
+               if (trackBuild) {
+                  this.emitInteractBuild(world, placeTarget, blockPos, hitResult, stack, "recusada", "FAIL");
+               }
                return InteractionResult.FAIL;
             }
+            BlockState beforeTarget = trackBuild && world.isLoaded(placeTarget) ? world.getBlockState(placeTarget) : null;
+            String itemIdBefore = trackBuild ? net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString() : null;
             UseOnContext itemUsageContext = new UseOnContext(player.level(), null, hand, player.getItemInHand(hand), hitResult) {
                public boolean isSecondaryUseActive() {
                   return player.isShiftKeyDown();
@@ -603,12 +677,40 @@ public class LivingEntityInteractionManager {
             } else {
                actionResult2 = stack.useOn(itemUsageContext);
             }
+            if (trackBuild) {
+               BlockState afterTarget = world.isLoaded(placeTarget) ? world.getBlockState(placeTarget) : null;
+               boolean confirmed = afterTarget != null && !afterTarget.isAir() && afterTarget != beforeTarget;
+               int slot = player instanceof IInventoryProvider inv ? inv.getLivingInventory().selectedSlot : -1;
+               String blockAfterId = afterTarget == null ? "desconhecido" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(afterTarget.getBlock()).toString();
+               double dist = Math.sqrt(player.position().distanceToSqr(Vec3.atCenterOf(placeTarget)));
+               this.diagnosticListener.onBuildAttempt(
+                  "interacao", placeTarget, blockPos, hitResult.getDirection().getName(), itemIdBefore,
+                  slot, slot >= 0 && slot <= 8, dist,
+                  player.getYRot(), player.getXRot(), Float.NaN, Float.NaN,
+                  confirmed ? "confirmada" : "sem_efeito", actionResult2.name(), blockAfterId
+               );
+            }
 
             return actionResult2;
          } else {
             return InteractionResult.PASS;
          }
       }
+   }
+
+   private void emitInteractBuild(Level world, BlockPos target, BlockPos support, BlockHitResult hit, ItemStack stack, String stage, String result) {
+      if (this.diagnosticListener == null) return;
+      String itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+      int slot = this.livingEntity instanceof IInventoryProvider inv ? inv.getLivingInventory().selectedSlot : -1;
+      BlockState after = world.isLoaded(target) ? world.getBlockState(target) : null;
+      String blockAfterId = after == null ? "desconhecido" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(after.getBlock()).toString();
+      double dist = Math.sqrt(this.livingEntity.position().distanceToSqr(Vec3.atCenterOf(target)));
+      this.diagnosticListener.onBuildAttempt(
+         "interacao", target, support, hit.getDirection().getName(), itemId,
+         slot, slot >= 0 && slot <= 8, dist,
+         this.livingEntity.getYRot(), this.livingEntity.getXRot(), Float.NaN, Float.NaN,
+         stage, result, blockAfterId
+      );
    }
 
    public void setWorld(ServerLevel world) {

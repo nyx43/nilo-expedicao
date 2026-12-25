@@ -194,14 +194,10 @@ public interface WorldHelper {
    }
 
    static boolean canBreak(PlayerEngineController controller, BlockPos pos) {
-      boolean prevInteractionPaused = controller.getExtraBaritoneSettings().isInteractionPaused();
-      controller.getExtraBaritoneSettings().setInteractionPaused(false);
-      boolean canBreak = controller.getWorld().getBlockState(pos).getDestroySpeed(controller.getWorld(), pos) >= 0.0F
+      return controller.getWorld().getBlockState(pos).getDestroySpeed(controller.getWorld(), pos) >= 0.0F
          && !controller.getExtraBaritoneSettings().shouldAvoidBreaking(pos)
          && MineProcess.plausibleToBreak(new CalculationContext(controller.getBaritone()), pos)
          && canReach(controller, pos);
-      controller.getExtraBaritoneSettings().setInteractionPaused(prevInteractionPaused);
-      return canBreak;
    }
 
    static boolean isInNetherPortal(PlayerEngineController controller) {

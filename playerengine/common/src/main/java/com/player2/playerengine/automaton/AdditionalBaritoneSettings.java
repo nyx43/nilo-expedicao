@@ -44,6 +44,7 @@ public class AdditionalBaritoneSettings {
    private final HashSet<Item> protectedItems = new HashSet<>();
    private boolean allowFlowingWaterPass;
    private boolean pauseInteractions;
+   private final HashSet<Object> interactionPausers = new HashSet<>();
    private boolean dontPlaceBucketButStillFall;
    private boolean allowSwimThroughLava = false;
    private boolean treatSoulSandAsOrdinaryBlock = false;
@@ -146,13 +147,30 @@ public class AdditionalBaritoneSettings {
 
    public boolean isInteractionPaused() {
       synchronized (this.propertiesMutex) {
-         return this.pauseInteractions;
+         return this.pauseInteractions || !this.interactionPausers.isEmpty();
       }
    }
 
    public void setInteractionPaused(boolean paused) {
       synchronized (this.propertiesMutex) {
          this.pauseInteractions = paused;
+      }
+   }
+
+   public void setInteractionPaused(Object source, boolean paused) {
+      synchronized (this.propertiesMutex) {
+         if (paused) {
+            this.interactionPausers.add(source);
+         } else {
+            this.interactionPausers.remove(source);
+         }
+      }
+   }
+
+   public void clearInteractionPauses() {
+      synchronized (this.propertiesMutex) {
+         this.pauseInteractions = false;
+         this.interactionPausers.clear();
       }
    }
 

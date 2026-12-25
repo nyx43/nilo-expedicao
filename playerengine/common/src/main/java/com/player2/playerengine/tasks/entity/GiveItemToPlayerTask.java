@@ -18,6 +18,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.phys.Vec3;
 
@@ -34,6 +35,10 @@ public class GiveItemToPlayerTask extends Task {
       this.playerName = player;
       this.targets = targets;
       this.resourceTask = TaskCatalogue.getSquashedItemTask(targets);
+   }
+
+   public boolean reserves(Item item) {
+      return Arrays.stream(this.targets).anyMatch(target -> target.matches(item));
    }
 
    @Override

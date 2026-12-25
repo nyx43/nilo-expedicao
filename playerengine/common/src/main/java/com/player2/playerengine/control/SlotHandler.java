@@ -44,6 +44,22 @@ public class SlotHandler {
       this.cursorStack = stack != null && !stack.isEmpty() ? stack : ItemStack.EMPTY;
    }
 
+   public void returnCursorStack() {
+      if (this.cursorStack.isEmpty()) {
+         return;
+      }
+      ItemStack remaining = this.cursorStack.copy();
+      this.cursorStack = ItemStack.EMPTY;
+      LivingEntity entity = this.controller.getEntity();
+      if (entity instanceof IInventoryProvider provider) {
+         provider.getLivingInventory().insertStack(remaining);
+      }
+      if (!remaining.isEmpty() && entity != null && !entity.level().isClientSide) {
+         entity.spawnAtLocation(remaining.copy());
+      }
+      this.registerSlotAction();
+   }
+
    public boolean canDoSlotAction() {
       return true;
    }
@@ -133,30 +149,26 @@ public class SlotHandler {
    }
 
    public boolean forceEquipItem(Item toEquip) {
+      return this.forceEquipMatchingStack(stack -> stack.is(toEquip));
+   }
+
+   public boolean forceEquipMatchingStack(Predicate<ItemStack> matches) {
       LivingEntityInventory inventory = ((IInventoryProvider) this.controller.getEntity()).getLivingInventory();
-      if (inventory.getMainHandStack().is(toEquip)) {
+      if (matches.test(inventory.getMainHandStack())) return true;
+      for (int slot = 0; slot < inventory.main.size(); slot++) {
+         ItemStack stack = inventory.getItem(slot);
+         if (!matches.test(stack)) continue;
+         if (LivingEntityInventory.isValidHotbarIndex(slot)) {
+            inventory.selectedSlot = slot;
+         } else {
+            ItemStack handStack = inventory.getMainHandStack();
+            inventory.setItem(inventory.selectedSlot, stack);
+            inventory.setItem(slot, handStack);
+         }
+         this.registerSlotAction();
          return true;
-      } else {
-         for (int i = 0; i < 9; i++) {
-            if (inventory.getItem(i).is(toEquip)) {
-               inventory.selectedSlot = i;
-               this.registerSlotAction();
-               return true;
-            }
-         }
-
-         for (int ix = 9; ix < inventory.main.size(); ix++) {
-            if (inventory.getItem(ix).is(toEquip)) {
-               ItemStack handStack = inventory.getMainHandStack();
-               inventory.setItem(inventory.selectedSlot, inventory.getItem(ix));
-               inventory.setItem(ix, handStack);
-               this.registerSlotAction();
-               return true;
-            }
-         }
-
-         return false;
       }
+      return false;
    }
 
    public boolean forceDeequip(Predicate<ItemStack> isBad) {

@@ -49,7 +49,7 @@ final class EngineLights {
         int torchCount = countTorches(bag);
         if (torchCount < RESTOCK_THRESHOLD && nilo.tickCount >= nextCraft) {
             nextCraft = nilo.tickCount + 100;
-            craftBatchFromSurplus(level, bag, SMELT_COAL_RESERVE, smelting);
+            craftBatchFromSurplus(level, bag, SMELT_COAL_RESERVE, smelting, nilo, "EngineLights_excedente");
         }
 
         BlockPos now = nilo.blockPosition();
@@ -96,10 +96,20 @@ final class EngineLights {
     }
 
     static boolean craftBatchFromSurplus(ServerLevel level, LivingEntityInventory bag, int coalReserve, boolean preserveCharcoal) {
+        return craftBatchFromSurplus(level, bag, coalReserve, preserveCharcoal, null, "desconhecido");
+    }
+
+    static boolean craftBatchFromSurplus(ServerLevel level, LivingEntityInventory bag, int coalReserve, boolean preserveCharcoal,
+                                         NiloEntity nilo, String source) {
         int coal = countPlain(bag, Items.COAL);
+        if (coal <= coalReserve && (preserveCharcoal || countPlain(bag, Items.CHARCOAL) == 0)) return false;
+        // Tanto a preparação dos gravetos quanto a receita final precisam caber na mochila.
+        var staged = new LivingEntityInventory(bag.player);
+        for (int i = 0; i < bag.main.size(); i++) staged.main.set(i, bag.main.get(i).copy());
+        int torchesBefore = countTorches(bag);
         ItemStack fuel = ItemStack.EMPTY;
         if (!preserveCharcoal) {
-            for (var stack : bag.main) {
+            for (var stack : staged.main) {
                 if (stack.is(Items.CHARCOAL) && BackpackCrafting.plain(stack)) {
                     fuel = stack;
                     break;
@@ -107,7 +117,7 @@ final class EngineLights {
             }
         }
         if (fuel.isEmpty() && coal > coalReserve) {
-            for (var stack : bag.main) {
+            for (var stack : staged.main) {
                 if (stack.is(Items.COAL) && BackpackCrafting.plain(stack)) {
                     fuel = stack;
                     break;
@@ -116,31 +126,45 @@ final class EngineLights {
         }
         if (fuel.isEmpty()) return false;
 
-        ItemStack sticks = findPlain(bag, Items.STICK);
+        ItemStack sticks = findPlain(staged, Items.STICK);
         if (sticks.isEmpty()) {
-            if (countPlainPlanks(bag) >= 6 && hasRoomFor(bag, Items.STICK)) {
-                craftSticksFromPlanks(level, bag);
-                sticks = findPlain(bag, Items.STICK);
+            if (countPlainPlanks(staged) >= 6) {
+                if (!craftSticksFromPlanks(level, staged)) return false;
+                sticks = findPlain(staged, Items.STICK);
             }
         }
-        if (sticks.isEmpty() || !hasRoomFor(bag, Items.TORCH)) return false;
+        if (sticks.isEmpty()) return false;
 
         var input = CraftingInput.of(1, 2, List.of(fuel.copyWithCount(1), sticks.copyWithCount(1)));
         var recipe = level.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, level).orElse(null);
         if (recipe == null) return false;
         var torches = recipe.value().assemble(input, level.registryAccess());
-        if (!torches.is(Items.TORCH) || torches.isEmpty()) return false;
-
-        // Simula espaço antes de consumir qualquer ingrediente.
-        if (!canInsertAll(bag, torches)) return false;
-        if (!bag.insertStack(torches.copy())) return false;
+        if (!torches.is(Items.TORCH) || torches.isEmpty() || !torches.isItemEnabled(level.enabledFeatures())) return false;
+        String fuelId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(fuel.getItem()).toString();
         fuel.shrink(1);
         sticks.shrink(1);
+        if (!storeAll(staged, torches, recipe.value().getRemainingItems(input))) return false;
+        for (int i = 0; i < bag.main.size(); i++) {
+            if (!ItemStack.matches(bag.main.get(i), staged.main.get(i))) bag.main.set(i, staged.main.get(i));
+        }
         bag.setChanged();
+        if (nilo != null) {
+            int coalAfter = countPlain(bag, Items.COAL);
+            int torchesAfter = countTorches(bag);
+            nilo.trace.event(nilo, "inventario",
+                    "acao=fabricacao item=minecraft:torch qtd=+" + torches.getCount()
+                            + " combustivel=" + fuelId
+                            + " origem=" + source
+                            + " carvaoAntes=" + coal
+                            + " carvaoDepois=" + coalAfter
+                            + " tochasAntes=" + torchesBefore
+                            + " tochasDepois=" + torchesAfter,
+                    "-");
+        }
         return true;
     }
 
-    private static void craftSticksFromPlanks(ServerLevel level, LivingEntityInventory bag) {
+    private static boolean craftSticksFromPlanks(ServerLevel level, LivingEntityInventory bag) {
         ItemStack first = ItemStack.EMPTY;
         ItemStack second = ItemStack.EMPTY;
         for (var stack : bag.main) {
@@ -156,17 +180,28 @@ final class EngineLights {
                 break;
             }
         }
-        if (first.isEmpty() || second.isEmpty()) return;
+        if (first.isEmpty() || second.isEmpty()) return false;
         var input = CraftingInput.of(1, 2, List.of(first.copyWithCount(1), second.copyWithCount(1)));
         var recipe = level.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, level).orElse(null);
-        if (recipe == null) return;
+        if (recipe == null) return false;
         var result = recipe.value().assemble(input, level.registryAccess());
-        if (!result.is(Items.STICK) || !canInsertAll(bag, result)) return;
-        if (bag.insertStack(result.copy())) {
-            first.shrink(1);
-            second.shrink(1);
-            bag.setChanged();
+        if (!result.is(Items.STICK) || result.isEmpty() || !result.isItemEnabled(level.enabledFeatures())) return false;
+        first.shrink(1);
+        second.shrink(1);
+        return storeAll(bag, result, recipe.value().getRemainingItems(input));
+    }
+
+    private static boolean storeAll(LivingEntityInventory staged, ItemStack result, List<ItemStack> remainders) {
+        var output = result.copy();
+        staged.insertStack(output);
+        if (!output.isEmpty()) return false;
+        for (var remainder : remainders) {
+            if (remainder.isEmpty()) continue;
+            var copy = remainder.copy();
+            staged.insertStack(copy);
+            if (!copy.isEmpty()) return false;
         }
+        return true;
     }
 
     private static ItemStack findPlain(LivingEntityInventory bag, Item item) {
@@ -174,30 +209,6 @@ final class EngineLights {
             if (!stack.isEmpty() && stack.is(item) && BackpackCrafting.plain(stack)) return stack;
         }
         return ItemStack.EMPTY;
-    }
-
-    private static boolean hasRoomFor(LivingEntityInventory bag, Item item) {
-        if (bag.getEmptySlot() >= 0) return true;
-        var sample = item.getDefaultInstance();
-        for (var stack : bag.main) {
-            if (!stack.isEmpty() && ItemStack.isSameItemSameComponents(stack, sample)
-                    && stack.getCount() < stack.getMaxStackSize()) return true;
-        }
-        return false;
-    }
-
-    private static boolean canInsertAll(LivingEntityInventory bag, ItemStack toAdd) {
-        int remaining = toAdd.getCount();
-        int maxStack = Math.min(toAdd.getMaxStackSize(), bag.getMaxStackSize());
-        for (var stack : bag.main) {
-            if (remaining <= 0) return true;
-            if (stack.isEmpty()) {
-                remaining -= maxStack;
-            } else if (ItemStack.isSameItemSameComponents(stack, toAdd)) {
-                remaining -= Math.max(0, maxStack - stack.getCount());
-            }
-        }
-        return remaining <= 0;
     }
 
     private static boolean allowed(ServerLevel level, ServerPlayer owner, BlockPos origin) {
@@ -253,10 +264,16 @@ final class EngineLights {
         attempted.add(candidate.immutable());
         ItemStack real = bag.main.get(torchSlot);
         if (real.isEmpty() || !real.is(Items.TORCH) || !BackpackCrafting.plain(real)) return false;
-        if (!level.mayInteract(owner, candidate) || !owner.mayUseItemAt(candidate, Direction.UP, real)) return false;
+        if (!level.mayInteract(owner, candidate) || !owner.mayUseItemAt(candidate, Direction.UP, real)) {
+            emitTorchPlacement(level, candidate, candidate.below(), "recusada_permissao");
+            return false;
+        }
 
         BlockPos support = candidate.below();
-        if (!level.mayInteract(owner, support)) return false;
+        if (!level.mayInteract(owner, support)) {
+            emitTorchPlacement(level, candidate, support, "recusada_apoio");
+            return false;
+        }
         var hit = new BlockHitResult(Vec3.atBottomCenterOf(candidate), Direction.UP, support, false);
         var placement = new BlockPlaceContext(level, null, InteractionHand.MAIN_HAND, real.copyWithCount(1), hit) {
             @Override
@@ -264,14 +281,33 @@ final class EngineLights {
                 return new Direction[]{Direction.DOWN};
             }
         };
-        if (!placement.getClickedPos().equals(candidate)) return false;
+        if (!placement.getClickedPos().equals(candidate)) {
+            emitTorchPlacement(level, candidate, support, "nao_colocada");
+            return false;
+        }
         ((BlockItem) Items.TORCH).place(placement);
-        if (!level.getBlockState(candidate).is(Blocks.TORCH)) return false;
+        if (!level.getBlockState(candidate).is(Blocks.TORCH)) {
+            emitTorchPlacement(level, candidate, support, "nao_colocada");
+            return false;
+        }
 
         real.shrink(1);
         if (real.isEmpty()) bag.main.set(torchSlot, ItemStack.EMPTY);
         bag.setChanged();
         nilo.swing(InteractionHand.MAIN_HAND, true);
+        emitTorchPlacement(level, candidate, support, "confirmada");
         return true;
+    }
+
+    private void emitTorchPlacement(ServerLevel level, BlockPos target, BlockPos support, String result) {
+        String after = level.isLoaded(target)
+                ? net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(level.getBlockState(target).getBlock()).toString()
+                : "desconhecido";
+        String origin = nilo.getDeltaMovement().y > 0.08 || !nilo.onGround() ? "EngineLights_subida" : "EngineLights";
+        nilo.trace.event(nilo, "iluminacao",
+                "acao=colocacao pos=(" + target.toShortString() + ") apoio=(" + support.toShortString() + ")"
+                        + " material=minecraft:torch resultado=" + result
+                        + " blocoDepois=" + after + " origem=" + origin,
+                "-");
     }
 }

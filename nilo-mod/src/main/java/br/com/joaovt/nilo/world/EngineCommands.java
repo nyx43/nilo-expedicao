@@ -84,7 +84,11 @@ final class EngineCommands {
                 .then(literal("status")
                         .executes(ctx -> status(ctx.getSource().getPlayerOrException())))
                 .then(literal("diagnostico")
-                        .executes(ctx -> diagnostic(ctx.getSource().getPlayerOrException())))
+                        .executes(ctx -> diagnostic(ctx.getSource().getPlayerOrException()))
+                        .then(literal("detalhado")
+                                .executes(ctx -> diagnosticDetailed(ctx.getSource().getPlayerOrException(), null))
+                                .then(literal("ligar").executes(ctx -> diagnosticDetailed(ctx.getSource().getPlayerOrException(), true)))
+                                .then(literal("desligar").executes(ctx -> diagnosticDetailed(ctx.getSource().getPlayerOrException(), false)))))
                 .then(literal("historico")
                         .executes(ctx -> history(ctx.getSource().getPlayerOrException())))
                 .then(literal("rota")
@@ -238,6 +242,24 @@ final class EngineCommands {
         boolean next = enabled == null ? !nilo.enginePickaxeEconomy : enabled;
         nilo.enginePickaxeEconomy = next;
         owner.sendSystemMessage(Component.translatable(next ? "nilo.engine.economy_on" : "nilo.engine.economy_off"));
+        return 1;
+    }
+
+    private static int diagnosticDetailed(ServerPlayer owner, Boolean enabled) {
+        var nilo = NiloBonds.companionOf(owner);
+        if (nilo == null || !nilo.isAlive() || !nilo.belongsTo(owner) || nilo.level() != owner.level() || !owner.isAlive()) {
+            return fail(owner, "nilo.not_near");
+        }
+        long now = nilo.level().getGameTime();
+        boolean next = enabled == null ? !nilo.trace.isDetailed(now) : enabled;
+        if (next) {
+            nilo.trace.enableDetailed(now);
+            owner.sendSystemMessage(Component.literal("Diagnóstico detalhado ligado por "
+                    + MissionTrace.DETAILED_DURATION_TICKS + " ticks."));
+        } else {
+            nilo.trace.disableDetailed();
+            owner.sendSystemMessage(Component.literal("Diagnóstico detalhado desligado."));
+        }
         return 1;
     }
 

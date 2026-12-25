@@ -2,22 +2,20 @@ package com.player2.playerengine.chains;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.PlayerEngineSettings;
-import com.player2.playerengine.multiversion.FoodComponentWrapper;
-import com.player2.playerengine.multiversion.item.ItemVer;
 import com.player2.playerengine.tasks.resources.CollectFoodTask;
 import com.player2.playerengine.tasks.speedrun.DragonBreathTracker;
 import com.player2.playerengine.tasks.base.TaskRunner;
-import com.player2.playerengine.util.ItemTarget;
 import com.player2.playerengine.util.helpers.ConfigHelper;
+import com.player2.playerengine.util.helpers.FoodHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
 import com.player2.playerengine.automaton.api.utils.input.Input;
 import java.util.Optional;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.component.DataComponents;
 import net.minecraft.util.Tuple;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.LivingEntity;
-import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
@@ -36,7 +34,7 @@ public class FoodChain extends SingleTaskChain {
    private int foodScoreAtSearchStart;
    private int emptyFoodSearches;
    private boolean foodExhausted;
-   private Optional<Item> cachedPerfectFood = Optional.empty();
+   private Optional<ItemStack> cachedPerfectFood = Optional.empty();
    private boolean shouldStop = false;
 
    public FoodChain(TaskRunner runner) {
@@ -47,23 +45,27 @@ public class FoodChain extends SingleTaskChain {
    protected void onTaskFinish(PlayerEngineController controller) {
    }
 
-   private void startEat(PlayerEngineController controller, Item food) {
-      controller.getSlotHandler().forceEquipItem(new ItemTarget(food), true);
-      controller.getExtraBaritoneSettings().setInteractionPaused(true);
+   private void startEat(PlayerEngineController controller, ItemStack food) {
+      if (!controller.getSlotHandler().forceEquipMatchingStack(stack -> ItemStack.isSameItemSameComponents(stack, food))) {
+         this.stopEat(controller);
+         return;
+      }
+      controller.getExtraBaritoneSettings().setInteractionPaused(this, true);
       this.isTryingToEat = true;
       this.requestFillup = true;
       LivingEntity entity = controller.getEntity();
-      if (entity != null && entity.isUsingItem() && entity.getUsedItemHand() == InteractionHand.OFF_HAND) {
+      if (entity != null && entity.isUsingItem() && (entity.getUsedItemHand() == InteractionHand.OFF_HAND
+         || !ItemStack.isSameItemSameComponents(entity.getUseItem(), food))) {
          entity.stopUsingItem();
       }
-      if (entity != null && !entity.isUsingItem() && entity.getMainHandItem().is(food)) {
+      if (entity != null && !entity.isUsingItem()) {
          entity.startUsingItem(InteractionHand.MAIN_HAND);
       }
    }
 
    private void stopEat(PlayerEngineController controller) {
       if (this.isTryingToEat) {
-         controller.getExtraBaritoneSettings().setInteractionPaused(false);
+         controller.getExtraBaritoneSettings().setInteractionPaused(this, false);
          this.isTryingToEat = false;
          this.requestFillup = false;
          LivingEntity entity = controller.getEntity();
@@ -156,9 +158,9 @@ public class FoodChain extends SingleTaskChain {
 
          if (this.controller.getModSettings().isAutoEat() && !this.controller.getEntity().isInLava() && !this.shouldStop) {
             if (this.controller.getMLGBucketChain().doneMLG() && !this.controller.getMLGBucketChain().isFalling(this.controller)) {
-               Tuple<Integer, Optional<Item>> calculation = this.calculateFood(this.controller);
-               int foodScore = (Integer)calculation.getA();
-               this.cachedPerfectFood = (Optional<Item>)calculation.getB();
+               Tuple<Integer, Optional<ItemStack>> calculation = this.calculateFood(this.controller);
+               int foodScore = calculation.getA();
+               this.cachedPerfectFood = calculation.getB();
                hasFood = foodScore > 0;
                if (this.requestFillup && this.controller.getBaritone().getEntityContext().hungerManager().getFoodLevel() >= 20) {
                   this.requestFillup = false;
@@ -183,7 +185,7 @@ public class FoodChain extends SingleTaskChain {
                boolean holdForCooking = (cookingBatch && !emergencyRaw)
                   || (searchingFood
                      && this.cachedPerfectFood.isPresent()
-                     && CollectFoodTask.isRawMeatOrPotato(this.cachedPerfectFood.get())
+                     && CollectFoodTask.isRawMeatOrPotato(this.cachedPerfectFood.get().getItem())
                      && !emergencyRaw);
 
                if (hasFood && !holdForCooking && (this.needsToEat() || this.requestFillup) && this.cachedPerfectFood.isPresent()) {
@@ -259,9 +261,13 @@ public class FoodChain extends SingleTaskChain {
          } else if (health < config.alwaysEatWhenBelowHealth) {
             return true;
          } else if (foodLevel < config.alwaysEatWhenBelowHungerAndPerfectFit && this.cachedPerfectFood.isPresent()) {
+            ItemStack cached = this.cachedPerfectFood.get();
+            var food = cached.isEmpty() ? null : cached.get(DataComponents.FOOD);
+            if (food == null) {
+               return false;
+            }
             int need = 20 - foodLevel;
-            Item best = this.cachedPerfectFood.get();
-            int fills = Optional.ofNullable(ItemVer.getFoodComponent(best)).map(FoodComponentWrapper::getHunger).orElse(-1);
+            int fills = food.nutrition();
             return fills > 0 && fills <= need;
          } else {
             return false;
@@ -271,44 +277,40 @@ public class FoodChain extends SingleTaskChain {
       }
    }
 
-   private Tuple<Integer, Optional<Item>> calculateFood(PlayerEngineController controller) {
-      Item bestFood = null;
+   private Tuple<Integer, Optional<ItemStack>> calculateFood(PlayerEngineController controller) {
+      ItemStack bestFood = null;
       double bestFoodScore = Double.NEGATIVE_INFINITY;
       int foodTotal = 0;
       LivingEntity player = controller.getEntity();
-      float health = player.getHealth();
-      float hunger = controller.getBaritone().getEntityContext().hungerManager().getFoodLevel();
-      float saturation = controller.getBaritone().getEntityContext().hungerManager().getSaturationLevel();
+      var hungerManager = controller.getBaritone().getEntityContext().hungerManager();
+      int hunger = hungerManager.getFoodLevel();
+      float saturation = hungerManager.getSaturationLevel();
+      boolean emergency = hunger <= 4 || player.getHealth() <= 4.0F;
 
-      for (ItemStack stack : controller.getItemStorage().getItemStacksPlayerInventory(true)) {
-         if (ItemVer.isFood(stack) && !stack.is(Items.SPIDER_EYE)) {
-            FoodComponentWrapper food = ItemVer.getFoodComponent(stack.getItem());
-            if (food != null) {
-               float hungerIfEaten = Math.min(hunger + food.getHunger(), 20.0F);
-               float saturationIfEaten = Math.min(hungerIfEaten, saturation + food.getSaturationModifier());
-               float gainedSaturation = saturationIfEaten - saturation;
-               float gainedHunger = hungerIfEaten - hunger;
-               float hungerWasted = food.getHunger() - gainedHunger;
-               float score = gainedSaturation * 2.0F - hungerWasted;
-               if (stack.is(Items.ROTTEN_FLESH)) {
-                  score -= 100.0F;
-               } else if (stack.is(Items.CHICKEN)) {
-                  score -= 200.0F;
-               } else if (CollectFoodTask.isRawMeatOrPotato(stack.getItem())) {
-                  score -= 40.0F;
-               }
-
-               if (score > bestFoodScore) {
-                  bestFoodScore = score;
-                  bestFood = stack.getItem();
-               }
-
-               foodTotal += food.getHunger() * stack.getCount();
-            }
+      for (ItemStack stack : controller.getInventory().main) {
+         var food = FoodHelper.foodForEating(stack, emergency);
+         if (food == null || FoodHelper.isReservedForDelivery(controller, stack)) continue;
+         float hungerIfEaten = Math.min(hunger + food.nutrition(), 20.0F);
+         float saturationIfEaten = Math.min(hungerIfEaten, saturation + food.saturation());
+         float gainedSaturation = saturationIfEaten - saturation;
+         float hungerWasted = food.nutrition() - (hungerIfEaten - hunger);
+         float score = gainedSaturation * 2.0F - hungerWasted;
+         if (stack.is(Items.ROTTEN_FLESH)) {
+            score -= 100.0F;
+         } else if (stack.is(Items.CHICKEN)) {
+            score -= 200.0F;
+         } else if (CollectFoodTask.isRawMeatOrPotato(stack.getItem())) {
+            score -= 40.0F;
          }
+
+         if (score > bestFoodScore) {
+            bestFoodScore = score;
+            bestFood = stack;
+         }
+         foodTotal += food.nutrition() * stack.getCount();
       }
 
-      return new Tuple(foodTotal, Optional.ofNullable(bestFood));
+      return new Tuple<>(foodTotal, Optional.ofNullable(bestFood));
    }
 
    public boolean hasFood() {

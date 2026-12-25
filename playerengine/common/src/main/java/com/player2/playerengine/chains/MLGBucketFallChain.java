@@ -94,17 +94,27 @@ public class MLGBucketFallChain extends SingleTaskChain implements ITaskOverride
                this.doingChorusFruit = true;
                mod.getSlotHandler().forceEquipItem(Items.CHORUS_FRUIT);
                mod.getInputControls().hold(Input.CLICK_RIGHT);
-               mod.getExtraBaritoneSettings().setInteractionPaused(true);
+               mod.getExtraBaritoneSettings().setInteractionPaused(this, true);
             } else if (this.doingChorusFruit) {
                this.doingChorusFruit = false;
                mod.getInputControls().release(Input.CLICK_RIGHT);
-               mod.getExtraBaritoneSettings().setInteractionPaused(false);
+               mod.getExtraBaritoneSettings().setInteractionPaused(this, false);
             }
 
             this.lastMLG = null;
             return Float.NEGATIVE_INFINITY;
          }
       }
+   }
+
+   @Override
+   protected void onStop() {
+      if (this.doingChorusFruit && this.controller != null) {
+         this.doingChorusFruit = false;
+         this.controller.getInputControls().release(Input.CLICK_RIGHT);
+         this.controller.getExtraBaritoneSettings().setInteractionPaused(this, false);
+      }
+      super.onStop();
    }
 
    @Override

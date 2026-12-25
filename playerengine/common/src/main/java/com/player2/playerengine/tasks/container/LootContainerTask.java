@@ -2,16 +2,12 @@ package com.player2.playerengine.tasks.container;
 
 import com.player2.playerengine.util.Debug;
 import com.player2.playerengine.tasks.movement.GetToBlockTask;
-import com.player2.playerengine.tasks.slot.EnsureFreeInventorySlotTask;
 import com.player2.playerengine.tasks.base.Task;
-import com.player2.playerengine.automaton.api.entity.IInventoryProvider;
-import com.player2.playerengine.automaton.api.entity.LivingEntityInventory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.Vec3i;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity;
@@ -42,47 +38,36 @@ public class LootContainerTask extends Task {
    protected Task onTick() {
       if (this.finished) {
          return null;
-      } else if (!this.containerPos
-         .closerThan(
-            new Vec3i(
-               (int)this.controller.getEntity().position().x, (int)this.controller.getEntity().position().y, (int)this.controller.getEntity().position().z
-            ),
-            4.5
-         )) {
+      } else if (!this.controller.canAccessContainer(this.containerPos)) {
+         this.setDebugState("Container access denied.");
+         this.finished = true;
+         return null;
+      } else if (!this.containerPos.closerToCenterThan(this.controller.getEntity().position(), 4.5)) {
          this.setDebugState("Going to container");
          return new GetToBlockTask(this.containerPos);
       } else if (this.controller.getWorld().getBlockEntity(this.containerPos) instanceof RandomizableContainerBlockEntity container) {
-         RandomizableContainerBlockEntity containerInventory = container;
-         LivingEntityInventory playerInventory = ((IInventoryProvider)this.controller.getEntity()).getLivingInventory();
-         this.controller.getItemStorage().containers.WritableCache(this.controller, this.containerPos);
-         boolean somethingToLoot = false;
          this.setDebugState("Looting items: " + this.targets);
-
-         for (int i = 0; i < containerInventory.getContainerSize(); i++) {
-            ItemStack stack = containerInventory.getItem(i);
-            if (!stack.isEmpty() && this.targets.contains(stack.getItem()) && this.check.test(stack)) {
-               somethingToLoot = true;
-               if (!playerInventory.insertStack(new ItemStack(stack.getItem()))) {
-                  this.setDebugState("Inventory is full, ensuring space.");
-                  return new EnsureFreeInventorySlotTask();
-               }
-
-               if (playerInventory.insertStack(stack.copy())) {
-                  containerInventory.setItem(i, ItemStack.EMPTY);
-                  container.setChanged();
-                  this.controller.getItemStorage().registerSlotAction();
+         for (int slot = 0; slot < container.getContainerSize(); slot++) {
+            ItemStack stack = container.getItem(slot).copy();
+            if (!stack.isEmpty() && this.targets.contains(stack.getItem()) && this.check.test(stack.copy())) {
+               if (!this.controller.canAccessContainer(this.containerPos)
+                  || this.controller.getWorld().getBlockEntity(this.containerPos) != container) {
+                  this.setDebugState("Container access denied.");
+                  this.finished = true;
                   return null;
                }
 
-               Debug.logWarning("Failed to insert stack even after checking for space.");
+               int moved = ContainerWithdrawal.move(this.controller, container, slot, stack, stack.getCount());
+               if (moved > 0) {
+                  this.controller.getItemStorage().containers.WritableCache(this.controller, this.containerPos);
+                  return null;
+               }
             }
          }
 
-         if (!somethingToLoot) {
-            this.setDebugState("Container empty or has no desired items.");
-            this.finished = true;
-         }
-
+         this.controller.getItemStorage().containers.WritableCache(this.controller, this.containerPos);
+         this.setDebugState("No requested items fit or remain in the container.");
+         this.finished = true;
          return null;
       } else {
          Debug.logWarning("Block at " + this.containerPos + " is not a lootable container. Stopping.");
@@ -94,8 +79,7 @@ public class LootContainerTask extends Task {
    @Override
    public boolean isFinished() {
       return this.finished
-         || !this.controller.getChunkTracker().isChunkLoaded(this.containerPos)
-         || !(this.controller.getWorld().getBlockEntity(this.containerPos) instanceof RandomizableContainerBlockEntity);
+         || this.controller != null && !this.controller.getChunkTracker().isChunkLoaded(this.containerPos);
    }
 
    @Override

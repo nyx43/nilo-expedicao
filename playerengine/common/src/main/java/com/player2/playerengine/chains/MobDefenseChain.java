@@ -101,6 +101,16 @@ public class MobDefenseChain extends SingleTaskChain {
    private boolean needsChangeOnAttack = false;
    private Entity lockedOnEntity = null;
    private float cachedLastPriority;
+   private String lastDefenseTrigger = "-";
+   private String lastProjectileInfo = "-";
+
+   public String getLastDefenseTrigger() {
+      return this.lastDefenseTrigger;
+   }
+
+   public String getLastProjectileInfo() {
+      return this.lastProjectileInfo;
+   }
 
    public MobDefenseChain(TaskRunner runner) {
       super(runner);
@@ -118,7 +128,7 @@ public class MobDefenseChain extends SingleTaskChain {
       }
       this.shielding = true;
       ((PathingBehavior)mod.getBaritone().getPathingBehavior()).requestPause();
-      mod.getExtraBaritoneSettings().setInteractionPaused(true);
+      mod.getExtraBaritoneSettings().setInteractionPaused(this, true);
    }
 
    private static int getDangerousnessScore(List<LivingEntity> toDealWithList) {
@@ -137,7 +147,7 @@ public class MobDefenseChain extends SingleTaskChain {
 
    @Override
    public float getPriority() {
-      if(!this.controller.getShouldDefendFromHostiles()){
+      if (!this.controller.getShouldDefendFromHostiles()) {
          return 0.0F;
       }
 
@@ -153,9 +163,14 @@ public class MobDefenseChain extends SingleTaskChain {
    private void stopShielding(PlayerEngineController mod) {
       if (this.shielding) {
          ShieldHelper.lowerShield(mod);
-         mod.getExtraBaritoneSettings().setInteractionPaused(false);
+         mod.getExtraBaritoneSettings().setInteractionPaused(this, false);
          this.shielding = false;
       }
+   }
+
+   public void releaseShields(PlayerEngineController mod) {
+      this.killAura.stopShielding(mod);
+      this.stopShielding(mod);
    }
 
    public boolean isShielding() {
@@ -175,13 +190,17 @@ public class MobDefenseChain extends SingleTaskChain {
    }
 
    private float getPriorityInner() {
+      this.lastDefenseTrigger = "-";
+      this.lastProjectileInfo = "-";
       if (!PlayerEngineController.inGame()) {
          return Float.NEGATIVE_INFINITY;
       } else {
          PlayerEngineController mod = this.controller;
          if (!mod.getModSettings().isMobDefense()) {
+            this.releaseShields(mod);
             return Float.NEGATIVE_INFINITY;
          } else if (mod.getWorld().getDifficulty() == Difficulty.PEACEFUL) {
+            this.releaseShields(mod);
             return Float.NEGATIVE_INFINITY;
          } else {
             if (this.needsChangeOnAttack && (mod.getPlayer().getHealth() < this.prevHealth || this.killAura.attackedLastTick)) {
@@ -204,6 +223,7 @@ public class MobDefenseChain extends SingleTaskChain {
                      mob.isAlive() && mob.distanceToSqr(mod.getEntity()) < 64
                         && LookHelper.seesPlayer(mob, mod.getPlayer(), 8))));
             if (retreat) {
+               this.lastDefenseTrigger = "retreat_low_hp";
                this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
                this.runAwayTask.controller = this.controller;
                this.setTask(this.runAwayTask);
@@ -219,6 +239,7 @@ public class MobDefenseChain extends SingleTaskChain {
                      || mod.getEntityTracker().entityFound(ThrownPotion.class)
                      || !mod.getBaritone().getPathingBehavior().isSafeToCancel()
                      || !(blowingUp.getSwelling(blowingUp.getSwellDir()) > 0.5)) {
+                     this.lastDefenseTrigger = "creeper_run";
                      this.doingFunkyStuff = true;
                      this.runAwayTask = new RunAwayFromCreepersTask(10.0);
                      this.runAwayTask.controller = this.controller;
@@ -266,12 +287,14 @@ public class MobDefenseChain extends SingleTaskChain {
                         && !mod.getFoodChain().needsToEat()
                         && mod.getModSettings().isDodgeProjectiles()
                         && this.isProjectileClose(mod)) {
+                        this.lastDefenseTrigger = "wall_projectile";
                         this.doingFunkyStuff = true;
                         this.setTask(new ProjectileProtectionWallTask(mod));
                         return 65.0F;
                      }
 
                      if (this.isProjectileClose(mod)) {
+                        this.lastDefenseTrigger = "dodge_projectile";
                         this.runAwayTask = new DodgeProjectilesTask(2.0, 10.0);
                         this.runAwayTask.controller = this.controller;
                         this.setTask(this.runAwayTask);
@@ -333,6 +356,7 @@ public class MobDefenseChain extends SingleTaskChain {
                            int shield = hasShield(mod) && bestWeapon != null ? 3 : 0;
                            int canDealWith = (int)Math.ceil(armor * 3.6 / 20.0 + damage * 0.8 + shield);
                            if (canDealWith < getDangerousnessScore(toDealWithList) && !this.needsChangeOnAttack) {
+                              this.lastDefenseTrigger = "run_away_annoying";
                               this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
                               this.runAwayTask.controller = this.controller;
                               this.setTask(this.runAwayTask);
@@ -343,6 +367,7 @@ public class MobDefenseChain extends SingleTaskChain {
                               this.needsChangeOnAttack = true;
                            }
 
+                           this.lastDefenseTrigger = "kill_annoying";
                            this.runAwayTask = null;
                            Entity toKill = (Entity)toDealWithList.get(0);
                            this.lockedOnEntity = toKill;
@@ -352,11 +377,13 @@ public class MobDefenseChain extends SingleTaskChain {
                      }
 
                      if (this.runAwayTask != null && !this.runAwayTask.isFinished()) {
+                        this.lastDefenseTrigger = "continue_run_away";
                         this.setTask(this.runAwayTask);
                         return this.cachedLastPriority;
                      } else {
                         this.runAwayTask = null;
                         if (this.needsChangeOnAttack && this.lockedOnEntity != null && this.lockedOnEntity.isAlive()) {
+                           this.lastDefenseTrigger = "continue_kill";
                            this.setTask(new KillEntitiesTask(this.lockedOnEntity.getClass()));
                            return 65.0F;
                         } else {
@@ -366,14 +393,14 @@ public class MobDefenseChain extends SingleTaskChain {
                         }
                      }
                   } else {
+                     this.lastDefenseTrigger = "in_danger_run_away";
                      this.runAwayTask = new RunAwayFromHostilesTask(30.0, true);
                      this.runAwayTask.controller = this.controller;
                      this.setTask(this.runAwayTask);
                      return 70.0F;
                   }
                } else {
-                  this.killAura.stopShielding(mod);
-                  this.stopShielding(mod);
+                  this.releaseShields(mod);
                   return Float.NEGATIVE_INFINITY;
                }
             }
@@ -546,6 +573,11 @@ public class MobDefenseChain extends SingleTaskChain {
                         LookHelper.lookAt(mod, projectile.position.add(0.0, 0.3, 0.0));
                      }
 
+                     String projName = projectile.projectileType instanceof Class<?> projClass
+                        ? projClass.getSimpleName()
+                        : projectile.projectileType.getTypeName();
+                     this.lastProjectileInfo = projName
+                        + "@" + (int) Math.round(Math.sqrt(projectile.position.distanceToSqr(mod.getPlayer().position()))) + "m";
                      return true;
                   }
                }
@@ -560,6 +592,7 @@ public class MobDefenseChain extends SingleTaskChain {
             if (hasShield(mod)) {
                LookHelper.lookAt(mod, skeleton.getEyePosition());
             }
+            this.lastProjectileInfo = "skeleton_bow@" + (int) Math.round(skeleton.distanceTo(mod.getPlayer())) + "m";
             return true;
          }
       }
@@ -644,6 +677,12 @@ public class MobDefenseChain extends SingleTaskChain {
    @Override
    public boolean isActive() {
       return true;
+   }
+
+   @Override
+   protected void onStop() {
+      this.releaseShields(this.controller);
+      super.onStop();
    }
 
    @Override

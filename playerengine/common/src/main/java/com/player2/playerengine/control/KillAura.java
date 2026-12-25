@@ -208,14 +208,14 @@ public class KillAura {
       }
       this.shielding = true;
       ((PathingBehavior)mod.getBaritone().getPathingBehavior()).requestPause();
-      mod.getExtraBaritoneSettings().setInteractionPaused(true);
+      mod.getExtraBaritoneSettings().setInteractionPaused(this, true);
    }
 
    public void stopShielding(PlayerEngineController mod) {
       if (this.shielding) {
          ShieldHelper.lowerShield(mod);
          mod.getInputControls().release(Input.JUMP);
-         mod.getExtraBaritoneSettings().setInteractionPaused(false);
+         mod.getExtraBaritoneSettings().setInteractionPaused(this, false);
          this.shielding = false;
       }
    }

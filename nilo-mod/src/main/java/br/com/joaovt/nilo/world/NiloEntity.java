@@ -14,6 +14,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
 
+import com.player2.playerengine.util.helpers.FoodHelper;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.automaton.api.entity.IAutomatone;
 import com.player2.playerengine.automaton.api.entity.IHungerManagerProvider;
@@ -27,7 +28,6 @@ import com.player2.playerengine.tasks.base.Task;
 import net.minecraft.ChatFormatting;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.NonNullList;
-import net.minecraft.core.component.DataComponents;
 import net.minecraft.core.particles.DustParticleOptions;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
@@ -118,6 +118,10 @@ public final class NiloEntity extends PathfinderMob
     private Vec3 lastExhaustionPos;
     private boolean wasOnGroundForExhaustion;
     private long decisionRevision;
+    private DamageSource pendingHurtSource;
+    private float pendingHurtBefore;
+    private float pendingHurtAmount;
+    private boolean pendingHurtLogged;
     void invalidateDecision() { decisionRevision++; }
     long decisionRevision() { return decisionRevision; }
     boolean onReturn() { return rejoining || returning; }
@@ -367,26 +371,17 @@ public final class NiloEntity extends PathfinderMob
     private boolean hasRecoverableFood(ServerLevel level) {
         if (engineHunger.getFoodLevel() >= 14 && getHealth() > 8.0F) return true;
         for (int i = 0; i < backpack.getContainerSize(); i++) {
-            if (isEdibleRecoveryFood(backpack.getItem(i))) return true;
+            if (FoodHelper.canRecoverWith(backpack.getItem(i))) return true;
         }
         AABB itemBox = new AABB(blockPosition()).inflate(24.0);
         for (ItemEntity item : level.getEntitiesOfClass(ItemEntity.class, itemBox, Entity::isAlive)) {
-            if (isEdibleRecoveryFood(item.getItem())) return true;
+            if (FoodHelper.canRecoverWith(item.getItem())) return true;
         }
         AABB animalBox = new AABB(blockPosition()).inflate(32.0);
         return !level.getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, animalBox, entity ->
                 entity.isAlive() && !entity.isBaby()
                         && (entity instanceof Cow || entity instanceof Pig || entity instanceof Sheep
                         || entity instanceof Chicken || entity instanceof Rabbit)).isEmpty();
-    }
-
-    private static boolean isEdibleRecoveryFood(ItemStack stack) {
-        return !stack.isEmpty()
-                && stack.has(DataComponents.FOOD)
-                && !stack.is(Items.ROTTEN_FLESH)
-                && !stack.is(Items.SPIDER_EYE)
-                && !stack.is(Items.PUFFERFISH)
-                && !stack.is(Items.POISONOUS_POTATO);
     }
 
     private void sendRouteParticles(ServerLevel level) {
@@ -526,12 +521,31 @@ public final class NiloEntity extends PathfinderMob
     @Override
     public boolean hurt(DamageSource source, float amount) {
         float before = getHealth();
-        boolean hit = super.hurt(source, amount);
-        if (hit && !level().isClientSide && task instanceof EngineTask) {
-            trace.damage(this, source, before);
-            engineHunger.addExhaustion(0.1F);
+        boolean track = !level().isClientSide && task instanceof EngineTask;
+        DamageSource prevSource = pendingHurtSource;
+        float prevBefore = pendingHurtBefore;
+        float prevAmount = pendingHurtAmount;
+        boolean prevLogged = pendingHurtLogged;
+        if (track) {
+            pendingHurtSource = source;
+            pendingHurtBefore = before;
+            pendingHurtAmount = amount;
+            pendingHurtLogged = false;
         }
-        return hit;
+        try {
+            boolean hit = super.hurt(source, amount);
+            if (hit && track && !pendingHurtLogged) {
+                trace.damage(this, source, before, amount, isDeadOrDying());
+                pendingHurtLogged = true;
+                engineHunger.addExhaustion(0.1F);
+            }
+            return hit;
+        } finally {
+            pendingHurtSource = prevSource;
+            pendingHurtBefore = prevBefore;
+            pendingHurtAmount = prevAmount;
+            pendingHurtLogged = prevLogged;
+        }
     }
 
     @Override
@@ -650,6 +664,7 @@ public final class NiloEntity extends PathfinderMob
         if (task != null) {
             task.stop();
             task = null;
+            engineInteraction.setDiagnosticListener(null);
         }
         getNavigation().stop();
         setSprinting(false);
@@ -803,6 +818,8 @@ public final class NiloEntity extends PathfinderMob
 
     private void pickupEngineItems(EngineTask engineTask) {
         if (!level().getGameRules().getBoolean(net.minecraft.world.level.GameRules.RULE_MOBGRIEFING)) return;
+        // A coleta passiva também roda enquanto o motor está suspenso.
+        engineTask.syncToEngine();
         boolean full = engineInventory.getEmptySlot() < 0;
         boolean picked = false;
         for (var item : level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class,
@@ -811,10 +828,24 @@ public final class NiloEntity extends PathfinderMob
             ItemStack stack = item.getItem();
             if (full && !canMergeIntoEngineBag(stack)) continue;
             int count = stack.getCount();
-            if (engineInventory.insertStack(stack)) {
-                int taken = count - stack.getCount();
-                if (taken > 0) take(item, taken);
-                if (stack.isEmpty()) item.discard();
+            var pickedItem = stack.getItem();
+            boolean inserted = engineInventory.insertStack(stack);
+            int taken = count - stack.getCount();
+            if (taken > 0) {
+                take(item, taken);
+                String itemId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(pickedItem).toString();
+                int after = 0;
+                for (ItemStack held : engineInventory.main) {
+                    if (!held.isEmpty() && held.is(pickedItem)) after += held.getCount();
+                }
+                trace.event(this, "coleta",
+                        "item=" + itemId + " qtd=+" + taken
+                                + " pos=(" + item.blockPosition().toShortString() + ")"
+                                + " saldoDepois=" + after,
+                        "-");
+            }
+            if (stack.isEmpty()) item.discard();
+            if (inserted || taken > 0) {
                 picked = true;
             }
         }
@@ -841,7 +872,8 @@ public final class NiloEntity extends PathfinderMob
         if (nextMeal > 0) nextMeal--;
         if (tickCount % 10 == 0) {
             NiloBonds.of(level.getServer()).track(owner, this);
-            if (nextMeal == 0 && CompanionBrain.needsMeal(getHealth(), getMaxHealth())) eatBread();
+            if (nextMeal == 0 && pausedAutonomous == null
+                    && CompanionBrain.needsMeal(getHealth(), getMaxHealth())) eatBread();
         }
         if (task != null) {
             workChunks.follow(level, this);
@@ -930,13 +962,20 @@ public final class NiloEntity extends PathfinderMob
     @Override
     public void die(DamageSource source) {
         if (!level().isClientSide) {
+            if (pendingHurtSource == source && !pendingHurtLogged && task instanceof EngineTask) {
+                trace.damage(this, source, pendingHurtBefore, pendingHurtAmount, true);
+                pendingHurtLogged = true;
+                engineHunger.addExhaustion(0.1F);
+            }
             if (task instanceof EngineTask || pausedAutonomous != null
                     || !trace.recent(level().getGameTime()).isEmpty()) {
                 String origin = source.getEntity() == null
                         ? "-" : source.getEntity().getType().getDescriptionId();
                 String cause = source.getMsgId() + " origem=" + origin;
+                String inventoryFinal = MissionTrace.inventorySummary(this, task instanceof EngineTask);
                 trace.event(this, "morte", "morte=" + cause, origin);
-                trace.recordDeath(owner, getId(), getUUID(), level().getGameTime(), cause);
+                trace.recordMilestone(level().getGameTime(), trace.activeTick(), "morte", cause);
+                trace.recordDeath(owner, getId(), getUUID(), level().getGameTime(), cause, inventoryFinal);
                 trace.dump(this, "morte");
             }
             pausedAutonomous = null;
@@ -968,6 +1007,7 @@ public final class NiloEntity extends PathfinderMob
     public void updateBond(ServerLevel level) {
         if (owner == null) return;
         if (getRemovalReason() != null && (task != null || returning)) order(Order.STAY);
+        if (getRemovalReason() != null) engineInteraction.setDiagnosticListener(null);
         NiloBonds bonds = NiloBonds.of(level.getServer());
         if (getRemovalReason() != null && getRemovalReason().shouldDestroy()) {
             bonds.release(owner, getUUID());

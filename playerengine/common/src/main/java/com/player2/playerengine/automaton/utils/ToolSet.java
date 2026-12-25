@@ -80,10 +80,18 @@ public class ToolSet {
    }
 
    public int getBestSlotInInventory(Block b, boolean preferSilkTouch, boolean hotbarOnly) {
-      return this.getBestSlotInInventory(b, preferSilkTouch, false, hotbarOnly);
+      return this.getBestSlotInInventory(b, preferSilkTouch, false, hotbarOnly, null);
+   }
+
+   public int getBestSlotInInventory(Block b, boolean preferSilkTouch, boolean hotbarOnly, com.player2.playerengine.util.EngineDiagnosticListener listener) {
+      return this.getBestSlotInInventory(b, preferSilkTouch, false, hotbarOnly, listener);
    }
 
    private int getBestSlotInInventory(Block b, boolean preferSilkTouch, boolean pathingCalculation, boolean hotbarOnly) {
+      return this.getBestSlotInInventory(b, preferSilkTouch, pathingCalculation, hotbarOnly, null);
+   }
+
+   private int getBestSlotInInventory(Block b, boolean preferSilkTouch, boolean pathingCalculation, boolean hotbarOnly, com.player2.playerengine.util.EngineDiagnosticListener listener) {
       if (b.defaultBlockState().getBlock().defaultDestroyTime() == 0.0F) {
          return ((IInventoryProvider)this.player).getLivingInventory().selectedSlot;
       } else if (this.baritone.settings().disableAutoTool.get() && pathingCalculation) {
@@ -103,6 +111,8 @@ public class ToolSet {
          int lowestCost = Integer.MIN_VALUE;
          boolean bestSilkTouch = false;
 
+         int highestValidPickSlot = -1;
+         int highestValidPickTier = -1;
          for (int i = 0; i < limit; i++) {
             ItemStack itemStack = ((IInventoryProvider)this.player).getLivingInventory().getItem(i);
             if (!(this.baritone.settings().useSwordToMine.get() || !(itemStack.getItem() instanceof SwordItem))
@@ -110,6 +120,13 @@ public class ToolSet {
                continue;
             }
             boolean correctDrop = !blockState.requiresCorrectToolForDrops() || (!itemStack.isEmpty() && itemStack.isCorrectToolForDrops(blockState));
+            if (listener != null && !pathingCalculation && economy && pickaxeBlock && correctDrop && itemStack.getItem() instanceof PickaxeItem) {
+               int rawTier = toolTierRank(itemStack);
+               if (rawTier > highestValidPickTier) {
+                  highestValidPickTier = rawTier;
+                  highestValidPickSlot = i;
+               }
+            }
             double speed = calculateSpeedVsBlock(itemStack, blockState);
             boolean silkTouch = this.hasSilkTouch(itemStack);
             if (economy && pickaxeBlock) {
@@ -166,6 +183,16 @@ public class ToolSet {
             }
          }
 
+         if (listener != null && !pathingCalculation && economy && pickaxeBlock && highestValidPickSlot >= 0 && highestValidPickSlot != best) {
+            ItemStack selected = ((IInventoryProvider)this.player).getLivingInventory().getItem(best);
+            ItemStack higher = ((IInventoryProvider)this.player).getLivingInventory().getItem(highestValidPickSlot);
+            if (toolTierRank(selected) < highestValidPickTier) {
+               String selId = selected.isEmpty() ? "minecraft:air" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(selected.getItem()).toString();
+               String highId = higher.isEmpty() ? "minecraft:air" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(higher.getItem()).toString();
+               String blkId = net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(b).toString();
+               listener.onToolEconomySelection(selId, highId, selected.getDamageValue(), higher.getDamageValue(), blkId);
+            }
+         }
          return best;
       }
    }

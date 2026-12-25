@@ -120,7 +120,7 @@ public class StorageHelper {
    }
 
    public static Optional<Slot> getBestToolSlot(PlayerEngineController controller, BlockState state) {
-      int bestSlot = new ToolSet(controller.getPlayer()).getBestSlotInInventory(state.getBlock(), false, false);
+      int bestSlot = new ToolSet(controller.getPlayer()).getBestSlotInInventory(state.getBlock(), false, false, controller.getDiagnosticListener());
       return Optional.of(new Slot(controller.getInventory().main, bestSlot));
    }
 

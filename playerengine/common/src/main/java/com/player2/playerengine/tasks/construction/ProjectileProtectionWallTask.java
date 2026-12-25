@@ -57,6 +57,9 @@ public class ProjectileProtectionWallTask extends Task implements ITaskRequiresG
             this.place(this.targetPlacePos, InteractionHand.MAIN_HAND, slot.get().getInventorySlot());
             this.targetPlacePos = null;
             this.setDebugState(null);
+         } else {
+            this.emitWallDiagnostic(this.targetPlacePos, null, "-", "-", -1, false,
+               Float.NaN, Float.NaN, "sem_material", "NONE");
          }
 
          return null;
@@ -124,26 +127,76 @@ public class ProjectileProtectionWallTask extends Task implements ITaskRequiresG
 
    public boolean place(BlockPos blockPos, InteractionHand hand, int slot) {
       if (slot < 0 || slot > 8) {
+         String matId = this.materialIdAt(slot);
+         this.emitWallDiagnostic(blockPos, null, "-", matId, slot, false, Float.NaN, Float.NaN, "material_fora_barra", "NONE");
          return false;
       } else if (!this.canPlace(blockPos)) {
+         String matId = this.materialIdAt(slot);
+         this.emitWallDiagnostic(blockPos, null, "-", matId, slot, true, Float.NaN, Float.NaN, "nao_tentada", "CAN_PLACE_FALSE");
          return false;
       } else {
          Vec3 hitPos = Vec3.atCenterOf(blockPos);
          Direction side = this.getPlaceSide(blockPos);
          if (side == null) {
+            String matId = this.materialIdAt(slot);
+            this.emitWallDiagnostic(blockPos, null, "-", matId, slot, true, Float.NaN, Float.NaN, "sem_apoio", "NONE");
             this.place(blockPos.below(), hand, slot);
             return false;
          } else {
             BlockPos neighbour = blockPos.relative(side);
             hitPos = hitPos.add(side.getStepX() * 0.5, side.getStepY() * 0.5, side.getStepZ() * 0.5);
             BlockHitResult bhr = new BlockHitResult(hitPos, side.getOpposite(), neighbour, false);
-            this.mod.getPlayer().setYRot((float)this.getYaw(hitPos));
-            this.mod.getPlayer().setXRot((float)this.getPitch(hitPos));
+            float curYaw = this.mod.getPlayer().getYRot();
+            float curPitch = this.mod.getPlayer().getXRot();
+            float wantYaw = (float)this.getYaw(hitPos);
+            float wantPitch = (float)this.getPitch(hitPos);
+            String matId = this.materialIdAt(slot);
+            this.mod.getPlayer().setYRot(wantYaw);
+            this.mod.getPlayer().setXRot(wantPitch);
             this.swap(slot);
-            this.interact(bhr, hand);
+            InteractionResult result = this.interactWithResult(bhr, hand);
+            com.player2.playerengine.util.EngineDiagnosticListener listener = this.mod.getDiagnosticListener();
+            if (listener != null) {
+               boolean solid = WorldHelper.isSolidBlock(this.mod, blockPos);
+               String blockAfter = this.blockIdAt(blockPos);
+               double dist = Math.sqrt(this.mod.getPlayer().position().distanceToSqr(Vec3.atCenterOf(blockPos)));
+               listener.onBuildAttempt(
+                  "parede", blockPos, neighbour, side.getOpposite().getName(), matId, slot, true, dist,
+                  curYaw, curPitch, wantYaw, wantPitch,
+                  solid ? "confirmada" : (result == InteractionResult.FAIL ? "recusada" : "sem_efeito"), result.name(), blockAfter
+               );
+            }
             return true;
          }
       }
+   }
+
+   private String materialIdAt(int slot) {
+      if (slot < 0) return "-";
+      var main = this.mod.getInventory().main;
+      if (slot >= main.size()) return "-";
+      var stack = main.get(slot);
+      return stack.isEmpty() ? "minecraft:air" : net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+   }
+
+   private String blockIdAt(BlockPos pos) {
+      var world = this.mod.getWorld();
+      if (world == null || pos == null || !world.isLoaded(pos)) return "desconhecido";
+      return net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(world.getBlockState(pos).getBlock()).toString();
+   }
+
+   private void emitWallDiagnostic(
+      BlockPos target, BlockPos support, String face, String materialId, int slot, boolean inHotbar,
+      float wantYaw, float wantPitch, String stage, String interactionResult
+   ) {
+      com.player2.playerengine.util.EngineDiagnosticListener listener = this.mod.getDiagnosticListener();
+      if (listener == null) return;
+      double dist = target == null ? 0.0 : Math.sqrt(this.mod.getPlayer().position().distanceToSqr(Vec3.atCenterOf(target)));
+      listener.onBuildAttempt(
+         "parede", target, support, face, materialId, slot, inHotbar, dist,
+         this.mod.getPlayer().getYRot(), this.mod.getPlayer().getXRot(), wantYaw, wantPitch,
+         stage, interactionResult, this.blockIdAt(target)
+      );
    }
 
    public static boolean isClickable(Block block) {
@@ -160,18 +213,32 @@ public class ProjectileProtectionWallTask extends Task implements ITaskRequiresG
    }
 
    public void interact(BlockHitResult blockHitResult, InteractionHand hand) {
+      this.interactWithResult(blockHitResult, hand);
+   }
+
+   private InteractionResult interactWithResult(BlockHitResult blockHitResult, InteractionHand hand) {
       boolean wasSneaking = this.mod.getPlayer().isShiftKeyDown();
       this.mod.getPlayer().setShiftKeyDown(false);
-      InteractionResult result = this.mod
-         .getBaritone()
-         .getEntityContext()
-         .playerController()
-         .processRightClickBlock(this.mod.getPlayer(), this.mod.getWorld(), hand, blockHitResult);
+      com.player2.playerengine.automaton.api.entity.LivingEntityInteractionManager mgr =
+         this.mod.getPlayer() instanceof com.player2.playerengine.automaton.api.entity.IInteractionManagerProvider p
+            ? p.getInteractionManager() : null;
+      if (mgr != null) mgr.setSuppressBuildDiagnostic(true);
+      InteractionResult result;
+      try {
+         result = this.mod
+            .getBaritone()
+            .getEntityContext()
+            .playerController()
+            .processRightClickBlock(this.mod.getPlayer(), this.mod.getWorld(), hand, blockHitResult);
+      } finally {
+         if (mgr != null) mgr.setSuppressBuildDiagnostic(false);
+      }
       if (result.shouldSwing()) {
          this.mod.getPlayer().swing(hand);
       }
 
       this.mod.getPlayer().setShiftKeyDown(wasSneaking);
+      return result;
    }
 
    public boolean canPlace(BlockPos blockPos, boolean checkEntities) {

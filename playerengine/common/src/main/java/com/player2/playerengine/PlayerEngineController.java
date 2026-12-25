@@ -90,8 +90,9 @@ public class PlayerEngineController {
    private Player owner;
    public static HashMap<UUID, Player2APIService> staticAPIServices = new HashMap<>();
    private boolean shouldDefendFromHostiles = true;
-   private java.util.function.Predicate<net.minecraft.core.BlockPos> furnaceAccessGuard = pos -> true;
-   private java.util.function.Predicate<net.minecraft.core.BlockPos> containerAccessGuard = pos -> true;
+   private java.util.function.Predicate<net.minecraft.core.BlockPos> furnaceAccessGuard = pos -> false;
+   private java.util.function.Predicate<net.minecraft.core.BlockPos> containerAccessGuard = pos -> false;
+   private com.player2.playerengine.util.EngineDiagnosticListener diagnosticListener;
 
    public PlayerEngineController(IBaritone baritone, Character character, String player2GameId) {
       this.baritone = baritone;
@@ -223,7 +224,11 @@ public class PlayerEngineController {
          if (this.botBehaviour != null) {
             this.botBehaviour.resetToBase();
          }
+         if (this.slotHandler != null) {
+            this.slotHandler.returnCursorStack();
+         }
          AdditionalBaritoneSettings extra = this.getExtraBaritoneSettings();
+         extra.clearInteractionPauses();
          synchronized (extra.getBreakMutex()) {
             extra.getBreakAvoiders().remove(this.avoidUserBlockBreak);
          }
@@ -231,10 +236,19 @@ public class PlayerEngineController {
             extra.getPlaceAvoiders().remove(this.avoidEntityStuckPlace);
          }
          staticAPIServices.remove(this.getEntity().getUUID(), this.player2apiService);
+         this.diagnosticListener = null;
          if (this.chunkLoader != null) {
             this.chunkLoader.reset();
          }
       }
+   }
+
+   public void setDiagnosticListener(com.player2.playerengine.util.EngineDiagnosticListener listener) {
+      this.diagnosticListener = listener;
+   }
+
+   public com.player2.playerengine.util.EngineDiagnosticListener getDiagnosticListener() {
+      return this.diagnosticListener;
    }
 
    private void initializeBaritoneSettings() {
@@ -475,12 +489,24 @@ public class PlayerEngineController {
    public boolean getShouldDefendFromHostiles(){
       return this.shouldDefendFromHostiles;
    }
-   public void setShouldDefendFromHostiles(boolean toSet){
-      this.shouldDefendFromHostiles = toSet;
+   public void setShouldDefendFromHostiles(boolean enabled) {
+      this.shouldDefendFromHostiles = enabled;
+      if (!enabled) this.getMobDefenseChain().releaseShields(this);
+   }
+
+   private java.util.function.BiPredicate<net.minecraft.core.BlockPos, net.minecraft.world.phys.BlockHitResult> smithingTableAccessGuard;
+
+   public void setSmithingTableAccessGuard(java.util.function.BiPredicate<net.minecraft.core.BlockPos, net.minecraft.world.phys.BlockHitResult> guard) {
+      this.smithingTableAccessGuard = guard;
+   }
+
+   public boolean canAccessSmithingTable(net.minecraft.core.BlockPos pos, net.minecraft.world.phys.BlockHitResult hit) {
+      return pos != null && hit != null && pos.equals(hit.getBlockPos()) && this.smithingTableAccessGuard != null
+         && this.smithingTableAccessGuard.test(pos, hit);
    }
 
    public void setFurnaceAccessGuard(java.util.function.Predicate<net.minecraft.core.BlockPos> guard) {
-      this.furnaceAccessGuard = guard == null ? pos -> true : guard;
+      this.furnaceAccessGuard = guard == null ? pos -> false : guard;
    }
 
    public boolean canAccessFurnace(net.minecraft.core.BlockPos pos) {
@@ -488,7 +514,7 @@ public class PlayerEngineController {
    }
 
    public void setContainerAccessGuard(java.util.function.Predicate<net.minecraft.core.BlockPos> guard) {
-      this.containerAccessGuard = guard == null ? pos -> true : guard;
+      this.containerAccessGuard = guard == null ? pos -> false : guard;
    }
 
    public boolean canAccessContainer(net.minecraft.core.BlockPos pos) {

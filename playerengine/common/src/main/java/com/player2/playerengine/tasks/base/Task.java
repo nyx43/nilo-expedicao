@@ -95,6 +95,13 @@ public abstract class Task {
       }
    }
 
+   protected final Task reuseEquivalentChild(Task proposal) {
+      if (proposal != null && this.sub != null && proposal.isEqual(this.sub)) {
+         return this.sub;
+      }
+      return proposal;
+   }
+
    protected void setDebugState(String state) {
       if (state == null) {
          state = "";

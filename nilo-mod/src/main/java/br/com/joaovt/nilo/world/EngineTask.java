@@ -13,7 +13,14 @@ import com.player2.playerengine.automaton.api.pathing.calc.IPath;
 import com.player2.playerengine.automaton.api.utils.BetterBlockPos;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.tasks.base.Task;
+import com.player2.playerengine.tasks.construction.DestroyBlockTask;
+import com.player2.playerengine.tasks.container.SmeltInFurnaceTask;
+import com.player2.playerengine.tasks.resources.MineAndCollectTask;
+import com.player2.playerengine.util.EngineDiagnosticListener;
+import java.util.ArrayDeque;
+import java.util.Locale;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -22,6 +29,8 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.GameMasterBlock;
+import net.minecraft.world.level.block.entity.AbstractFurnaceBlockEntity;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 
 /** Ponte entre o ciclo de vida do NiloEntity e o motor PlayerEngine (offline, sem nuvem). */
 final class EngineTask implements CompanionTask {
@@ -57,6 +66,28 @@ final class EngineTask implements CompanionTask {
     private int lastProgressItems = -1;
     private boolean reportedStall;
     private int nextSample;
+    private BlockPos lastBreakDenyPos;
+    private String lastBreakDenyReason = "-";
+    private BlockPos lastPlaceDenyPos;
+    private String lastPlaceDenyReason = "-";
+    private BlockPos activeMiningTarget;
+    private String lastDefenseSignature = "";
+    private String lastDefenseCandidateSignature = "";
+    private String lastRouteState = "";
+    private String lastRouteEvent = "-";
+    private String lastEconomySignature = "";
+    private String lastToolId = "";
+    private int activeBreakAttemptId;
+    private BlockPos activeBreakPos;
+    private int repeatRejectCount;
+    private BlockPos lastRejectedPos;
+    private int repeatDenyCount;
+    private BlockPos lastDeniedBuildOrBreakPos;
+    private final ArrayDeque<String> recentTargetWindow = new ArrayDeque<>();
+    private final EngineDiagnosticListener diagnosticListener = new DiagnosticBridge();
+    private boolean lowHpMilestoneRecorded;
+    private boolean firstThreatMilestoneRecorded;
+    private String lastRecordedMilestoneTool = "";
 
     EngineTask(ServerPlayer owner, NiloEntity nilo, SimpleContainer bag, Function<ServerPlayer, WorkNote> completion,
                Function<PlayerEngineController, Task> factory) {
@@ -109,7 +140,10 @@ final class EngineTask implements CompanionTask {
         interaction.setBreakGuard(this::canEngineBreak);
         interaction.setPlaceGuard(this::canEnginePlace);
         interaction.setBreakPostHook(this::afterEngineBreak);
+        interaction.setDiagnosticListener(this.diagnosticListener);
+        controller.setDiagnosticListener(this.diagnosticListener);
         controller.setFurnaceAccessGuard(this::canEngineFurnace);
+        controller.setSmithingTableAccessGuard(this::canUseSmithingTable);
         controller.setContainerAccessGuard(this::canEngineContainer);
         copyBagToEngine();
         nilo.showAxe(ItemStack.EMPTY);
@@ -133,36 +167,66 @@ final class EngineTask implements CompanionTask {
     }
 
     private boolean canEngineBreak(BlockPos pos) {
+        return checkEngineBreak(pos) == null;
+    }
+
+    private String checkEngineBreak(BlockPos pos) {
         ServerPlayer actor = currentPermissions;
-        if (actor == null || !(nilo.level() instanceof ServerLevel level) || !canModifyForDrops(level, actor, pos)) return false;
+        if (actor == null || !(nilo.level() instanceof ServerLevel level)) {
+            return recordBreakDeny(pos, "sem_permissao");
+        }
+        String modReason = checkModifyForDrops(level, actor, pos);
+        if (modReason != null) {
+            return recordBreakDeny(pos, modReason);
+        }
         var state = level.getBlockState(pos);
-        if (state.isAir() || state.hasBlockEntity() || state.getBlock() instanceof GameMasterBlock
-                || state.getDestroySpeed(level, pos) < 0.0F) return false;
-        return canRemoveSupport(level, pos)
-                && nilo.breakHooks.allowed(level, actor, pos, state)
-                && actor == currentPermissions && canModifyForDrops(level, actor, pos)
-                && level.getBlockState(pos) == state && canRemoveSupport(level, pos);
+        if (state.isAir()) return recordBreakDeny(pos, "ar");
+        if (state.hasBlockEntity()) return recordBreakDeny(pos, "block_entity");
+        if (state.getBlock() instanceof GameMasterBlock || state.getDestroySpeed(level, pos) < 0.0F) {
+            return recordBreakDeny(pos, "indestrutivel");
+        }
+        String supportReason = checkRemoveSupport(level, pos);
+        if (supportReason != null) return recordBreakDeny(pos, supportReason);
+        if (!nilo.breakHooks.allowed(level, actor, pos, state)) return recordBreakDeny(pos, "break_hook");
+        if (actor != currentPermissions) return recordBreakDeny(pos, "sem_permissao");
+        String recheckMod = checkModifyForDrops(level, actor, pos);
+        if (recheckMod != null) return recordBreakDeny(pos, recheckMod);
+        if (level.getBlockState(pos) != state) return recordBreakDeny(pos, "estado_alterado");
+        String recheckSupport = checkRemoveSupport(level, pos);
+        if (recheckSupport != null) return recordBreakDeny(pos, recheckSupport);
+        return null;
     }
 
-    private boolean canModifyForDrops(ServerLevel level, ServerPlayer actor, BlockPos pos) {
-        return canModify(level, actor, pos) && level.getGameRules().getBoolean(GameRules.RULE_DOBLOCKDROPS);
+    private String recordBreakDeny(BlockPos pos, String reason) {
+        lastBreakDenyPos = pos.immutable();
+        lastBreakDenyReason = reason;
+        return reason;
     }
 
-    private boolean canModify(ServerLevel level, ServerPlayer actor, BlockPos pos) {
-        return !stopping && level.getServer().isSameThread() && !level.isOutsideBuildHeight(pos)
-                && nilo.canControl(actor) && HomeBase.canPlace(level, actor, pos);
+    private String checkModifyForDrops(ServerLevel level, ServerPlayer actor, BlockPos pos) {
+        String modReason = checkModify(level, actor, pos);
+        if (modReason != null) return modReason;
+        return level.getGameRules().getBoolean(GameRules.RULE_DOBLOCKDROPS) ? null : "regra_drops";
     }
 
-    private boolean canRemoveSupport(ServerLevel level, BlockPos pos) {
+    private String checkModify(ServerLevel level, ServerPlayer actor, BlockPos pos) {
+        if (stopping) return "parando";
+        if (!level.getServer().isSameThread()) return "thread";
+        if (level.isOutsideBuildHeight(pos)) return "altura";
+        if (!nilo.canControl(actor)) return "controle";
+        return HomeBase.canPlace(level, actor, pos) ? null : "protecao_base";
+    }
+
+    private String checkRemoveSupport(ServerLevel level, BlockPos pos) {
         if (autonomous() && pos.getY() == nilo.getBlockY() - 1) {
             var box = nilo.getBoundingBox();
             if (box.maxX > pos.getX() && box.minX < pos.getX() + 1
-                    && box.maxZ > pos.getZ() && box.minZ < pos.getZ() + 1) return false;
+                    && box.maxZ > pos.getZ() && box.minZ < pos.getZ() + 1) return "apoio_proprio";
         }
         for (var player : level.players()) {
-            if (player.isAlive() && !player.isSpectator() && player.blockPosition().below().equals(pos)) return false;
+            if (player.isAlive() && !player.isSpectator() && player.blockPosition().below().equals(pos)) return "apoio_jogador";
         }
-        return true;
+        return null;
     }
 
     private void afterEngineBreak(BlockPos pos, net.minecraft.world.level.block.state.BlockState state) {
@@ -172,8 +236,36 @@ final class EngineTask implements CompanionTask {
     }
 
     private boolean canEnginePlace(BlockPos pos) {
-        if (currentPermissions == null || !(nilo.level() instanceof ServerLevel level)) return false;
-        return canModify(level, currentPermissions, pos);
+        return checkEnginePlace(pos) == null;
+    }
+
+    private String checkEnginePlace(BlockPos pos) {
+        if (currentPermissions == null || !(nilo.level() instanceof ServerLevel level)) {
+            lastPlaceDenyPos = pos.immutable();
+            lastPlaceDenyReason = "sem_permissao";
+            return "sem_permissao";
+        }
+        String reason = checkModify(level, currentPermissions, pos);
+        if (reason != null) {
+            lastPlaceDenyPos = pos.immutable();
+            lastPlaceDenyReason = reason;
+        }
+        return reason;
+    }
+
+    private boolean canUseSmithingTable(BlockPos pos, net.minecraft.world.phys.BlockHitResult hit) {
+        var actor = currentPermissions;
+        if (actor == null || !(nilo.level() instanceof ServerLevel level)
+                || !validSmithingTable(level, actor, pos)) return false;
+        var result = net.fabricmc.fabric.api.event.player.UseBlockCallback.EVENT.invoker()
+                .interact(actor, level, net.minecraft.world.InteractionHand.MAIN_HAND, hit);
+        return result == net.minecraft.world.InteractionResult.PASS && validSmithingTable(level, actor, pos);
+    }
+
+    private boolean validSmithingTable(ServerLevel level, ServerPlayer actor, BlockPos pos) {
+        return currentPermissions == actor && nilo.level() == level && actor.level() == level
+                && checkModify(level, actor, pos) == null && level.isLoaded(pos)
+                && level.getBlockState(pos).is(net.minecraft.world.level.block.Blocks.SMITHING_TABLE);
     }
 
     private boolean canEngineFurnace(BlockPos pos) {
@@ -296,11 +388,38 @@ final class EngineTask implements CompanionTask {
         String chainName = activeChain.getName();
         var tasks = activeChain.getTasks();
         String action = tasks.isEmpty() ? "-" : tasks.getLast().getClass().getSimpleName();
+        String parent = tasks.size() >= 2 ? tasks.get(tasks.size() - 2).getClass().getSimpleName() : "-";
+        BlockPos logicalTarget = findLogicalTarget(tasks);
+        String logicalStr = logicalTarget == null ? "-" : "(" + logicalTarget.toShortString() + ")";
+        var pathing = controller.getBaritone().getPathingBehavior();
+        String routeState = pathing instanceof com.player2.playerengine.automaton.behavior.PathingBehavior pb
+                ? pb.getDiagnosticRouteState() : (pathing.isPathing() ? "ativa" : "sem_solicitacao");
+        String routeEvent = pathing instanceof com.player2.playerengine.automaton.behavior.PathingBehavior pb
+                ? pb.consumeLastDiagnosticEvent() : "-";
+        boolean routeStateChanged = !routeState.equals(lastRouteState);
+        boolean meaningfulRouteEvent = !"-".equals(routeEvent)
+                && !("CANCELED".equals(routeEvent) && !routeStateChanged && "sem_solicitacao".equals(routeState));
+        if (routeStateChanged || meaningfulRouteEvent) {
+            lastRouteState = routeState;
+            lastRouteEvent = routeEvent;
+            var dest = pathing.getPath().map(IPath::getDest).orElse(null);
+            String destStr = dest == null ? "-" : "(" + dest.toShortString() + ")";
+            String goalStr = pathing.getGoal() == null ? "-" : MissionTrace.truncate(pathing.getGoal().toString(), 96);
+            nilo.trace.event(nilo, "rota",
+                    "estado=" + routeState + " evento=" + routeEvent
+                            + " destino=" + destStr + " meta=" + goalStr,
+                    "-");
+        }
+        var interaction = nilo.getInteractionManager();
+        BlockPos breakingPos = interaction.getActiveMiningPos();
+        String breakingStr = breakingPos == null ? "-"
+                : "(" + breakingPos.toShortString() + ")/" + Math.round(interaction.getMiningProgress(breakingPos) * 100.0F) + "%";
         String decision = rootTask instanceof EnchantDiamondKit kit ? kit.decision() : "-";
         String chain = controller.getTaskRunner().statusReport;
         boolean chainChanged = !chainName.equals(lastChainName);
+        boolean detailed = nilo.trace.isDetailed(nilo.level().getGameTime());
         boolean stateChanged = !chain.equals(lastChain) || !action.equals(lastAction) || !decision.equals(lastDecision)
-                || age >= nextSample;
+                || age >= nextSample || detailed;
         String threat = null;
         if (chainChanged && !lastChainName.isEmpty()) {
             threat = nearestThreat();
@@ -312,13 +431,16 @@ final class EngineTask implements CompanionTask {
             } else {
                 type = "troca";
             }
-            var path = controller.getBaritone().getPathingBehavior().getPath();
-            String route = path.isPresent() ? path.get().getDest().toShortString() : "-";
+            var path = pathing.getPath();
+            String route = path.isPresent() ? "(" + path.get().getDest().toShortString() + ")" : "-";
             nilo.trace.event(nilo, type,
                     "de=" + lastChainName + "/" + lastAction
                             + " para=" + chainName + "/" + action
+                            + " pai=" + parent
+                            + " alvo=" + logicalStr
+                            + " rota=" + routeState
                             + " " + chain
-                            + " últimaDecisãoKit=" + decision
+                            + " kit=" + decision
                             + " destino=" + route,
                     threat);
         }
@@ -329,16 +451,31 @@ final class EngineTask implements CompanionTask {
             lastAction = action;
             lastDecision = decision;
             nextSample = age + 40;
-            var path = controller.getBaritone().getPathingBehavior().getPath();
-            String route = path.isPresent() ? path.get().getDest().toShortString() : "-";
+            var path = pathing.getPath();
+            String route = path.isPresent() ? "(" + path.get().getDest().toShortString() + ")" : "-";
             nilo.trace.event(nilo, "estado",
-                    chain + " ação=" + action + " últimaDecisãoKit=" + decision + " destino=" + route,
+                    chain + " ação=" + action + " pai=" + parent
+                            + " alvo=" + logicalStr
+                            + " rota=" + routeState
+                            + " quebra=" + breakingStr
+                            + " kit=" + decision
+                            + " destino=" + route,
                     threat);
+        }
+        recordToolChangeIfNeeded();
+        if (!firstThreatMilestoneRecorded && threat != null && !"-".equals(threat)) {
+            firstThreatMilestoneRecorded = true;
+            nilo.trace.recordMilestone(nilo.level().getGameTime(), age, "ameaca", threat);
+        }
+        if (!lowHpMilestoneRecorded && nilo.getHealth() <= 10.0F) {
+            lowHpMilestoneRecorded = true;
+            nilo.trace.recordMilestone(nilo.level().getGameTime(), age, "vida_baixa",
+                    String.format(Locale.ROOT, "vida=%.1f ameaça=%s", nilo.getHealth(), threat == null ? "-" : threat));
         }
         if (rootTask instanceof EnchantDiamondKit kit && kit.controller != null && age % 20 == 0) {
             kit.observeProgress(age);
         }
-        observeGenericProgress(chainName, action, decision, threat);
+        observeGenericProgress(chainName, action, decision, threat, routeState, logicalTarget);
         String leaf = tasks.isEmpty() ? chainName : summarizeTask(tasks.getLast());
         String phase = describeMilestone(chainName, leaf);
         if (phase != null && !phase.equals(lastRecordedPhase)) {
@@ -347,7 +484,34 @@ final class EngineTask implements CompanionTask {
         }
     }
 
-    private void observeGenericProgress(String chainName, String action, String decision, String threat) {
+    private void recordToolChangeIfNeeded() {
+        var hand = nilo.getMainHandItem();
+        String toolId = hand.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(hand.getItem()).toString();
+        if (toolId.equals(lastToolId)) return;
+        lastToolId = toolId;
+        if (hand.getItem() instanceof net.minecraft.world.item.TieredItem) {
+            String toolsShort = MissionTrace.toolsSummary(nilo);
+            nilo.trace.event(nilo, "ferramenta",
+                    "acao=troca_mao mao=" + toolId + " desgaste=" + hand.getDamageValue() + " " + toolsShort,
+                    "-");
+            if (!toolId.equals(lastRecordedMilestoneTool) && toolId.contains("pickaxe")) {
+                lastRecordedMilestoneTool = toolId;
+                nilo.trace.recordMilestone(nilo.level().getGameTime(), age, "ferramenta", "mao=" + toolId);
+            }
+        }
+    }
+
+    private BlockPos findLogicalTarget(List<Task> tasks) {
+        for (int i = tasks.size() - 1; i >= 0; i--) {
+            Task t = tasks.get(i);
+            if (t instanceof DestroyBlockTask destroy) return destroy.getPos();
+            if (t instanceof MineAndCollectTask.MineOrCollectTask mine && mine.miningPos() != null) return mine.miningPos();
+        }
+        return activeMiningTarget;
+    }
+
+    private void observeGenericProgress(String chainName, String action, String decision, String threat,
+                                        String routeState, BlockPos logicalTarget) {
         if (age % 20 != 0) return;
         BlockPos pos = nilo.blockPosition();
         int itemCount = 0;
@@ -357,18 +521,256 @@ final class EngineTask implements CompanionTask {
         boolean moved = lastProgressPos == null || pos.distManhattan(lastProgressPos) >= 2;
         boolean changedItems = itemCount != lastProgressItems;
         if (moved || changedItems) {
+            if (reportedStall) {
+                nilo.trace.event(nilo, "progresso_recuperado",
+                        "aposTicks=" + (age - lastProgressAge) + " cadeia=" + chainName + " ação=" + action
+                                + " motivo=" + (moved ? "deslocou" : "itens"),
+                        threat == null ? "-" : threat);
+            }
             lastProgressPos = pos.immutable();
             lastProgressItems = itemCount;
             lastProgressAge = age;
             reportedStall = false;
-        } else if (!reportedStall && age - lastProgressAge >= MissionTrace.WINDOW) {
+            return;
+        }
+        if (!reportedStall && age - lastProgressAge >= MissionTrace.WINDOW) {
             reportedStall = true;
             String actualThreat = threat != null ? threat : nearestThreat();
+            String category = classifyStall(action, decision, routeState);
+            String criterion = describeStallCriterion(category, routeState, logicalTarget);
             nilo.trace.event(nilo, "sem_progresso",
-                    "ticksSemAvanco=" + (age - lastProgressAge)
-                            + " cadeia=" + chainName + " ação=" + action + " decisão=" + decision,
+                    "categoria=" + category + " criterio=" + criterion
+                            + " ticksSemAvanco=" + (age - lastProgressAge)
+                            + " cadeia=" + chainName + " ação=" + action
+                            + " alvo=" + (logicalTarget == null ? "-" : "(" + logicalTarget.toShortString() + ")")
+                            + " rota=" + routeState + " decisão=" + decision,
                     actualThreat);
-            nilo.trace.dump(nilo, "sem progresso por " + MissionTrace.WINDOW + " ticks");
+            nilo.trace.dump(nilo, "sem progresso por " + MissionTrace.WINDOW + " ticks (" + category + ")");
+        }
+    }
+
+    private String classifyStall(String action, String decision, String routeState) {
+        if (isFurnaceActivelySmelting()) return "espera_legitima";
+        if (repeatDenyCount >= 2) return "bloqueio_confirmado";
+        if (repeatRejectCount >= 2 || hasOscillationABA()) return "repeticao_sem_ganho";
+        if ("calculando".equals(routeState) || "espera".equals(routeState) || "falha".equals(routeState)) return "rota_pendente";
+        if (decision.startsWith("repor ") || decision.startsWith("obter ") || decision.startsWith("fabricar ")) {
+            return "trabalho_prerequisito";
+        }
+        return "sem_progresso_generico";
+    }
+
+    private String describeStallCriterion(String category, String routeState, BlockPos target) {
+        return switch (category) {
+            case "espera_legitima" -> "fornalha_ativa";
+            case "bloqueio_confirmado" -> "recusas_repetidas=" + repeatDenyCount;
+            case "repeticao_sem_ganho" -> hasOscillationABA() ? "oscilacao_ABA" : "rejeicoes=" + repeatRejectCount;
+            case "rota_pendente" -> "rota_" + routeState;
+            case "trabalho_prerequisito" -> "pre_requisito";
+            default -> "pos_e_itens_fixos_1200t";
+        };
+    }
+
+    private boolean isFurnaceActivelySmelting() {
+        var current = controller.getUserTaskChain().getCurrentTask();
+        if (current == null || !(nilo.level() instanceof ServerLevel level)) return false;
+        BlockPos[] furnaceRef = {null};
+        current.thisOrChildSatisfies(t -> {
+            if (t instanceof SmeltInFurnaceTask smelt && smelt.getFurnacePos() != null) {
+                furnaceRef[0] = smelt.getFurnacePos();
+                return true;
+            }
+            return false;
+        });
+        BlockPos fpos = furnaceRef[0];
+        if (fpos == null || !level.isLoaded(fpos)) return false;
+        var state = level.getBlockState(fpos);
+        if (state.hasProperty(BlockStateProperties.LIT) && state.getValue(BlockStateProperties.LIT)) return true;
+        if (level.getBlockEntity(fpos) instanceof AbstractFurnaceBlockEntity furnace) {
+            return !furnace.getItem(0).isEmpty() && !furnace.getItem(1).isEmpty();
+        }
+        return false;
+    }
+
+    private boolean hasOscillationABA() {
+        if (recentTargetWindow.size() < 3) return false;
+        var arr = recentTargetWindow.toArray(new String[0]);
+        int n = arr.length;
+        return arr[n - 1].equals(arr[n - 3]) && !arr[n - 1].equals(arr[n - 2]);
+    }
+
+    private String resolvePurpose(BlockPos pos, List<Task> tasks) {
+        var chain = controller.getTaskRunner().getCurrentTaskChain();
+        if (chain != null && "Mob Defense".equals(chain.getName())) return "desobstrucao_fuga";
+        if (rootTask instanceof EngineDig) return "escavacao";
+        if (chain != null && "Minério no caminho".equals(chain.getName())) return "coleta";
+        BlockPos logical = findLogicalTarget(tasks);
+        if (logical != null) return logical.equals(pos) ? "coleta" : "abertura_passagem";
+        return controller.getBaritone().getPathingBehavior().isPathing() ? "abertura_passagem" : "desconhecido";
+    }
+
+    private final class DiagnosticBridge implements EngineDiagnosticListener {
+        @Override
+        public void onTaskSelection(String chainName, float priority, String outcome, String requestedTask,
+                                    String installedTask, String executedTask, boolean installedFinished,
+                                    String trigger, String projectile) {
+            if (!"Mob Defense".equals(chainName)) {
+                lastDefenseSignature = "";
+                return;
+            }
+            boolean rejected = "nao_selecionada".equals(outcome);
+            String sig = priority + "|" + outcome + "|" + requestedTask + "|" + installedTask + "|" + executedTask
+                    + "|" + installedFinished + "|" + trigger + "|" + projectile;
+            boolean changed;
+            if (rejected) {
+                changed = !sig.equals(lastDefenseCandidateSignature);
+                lastDefenseCandidateSignature = sig;
+            } else {
+                lastDefenseCandidateSignature = "";
+                changed = !sig.equals(lastDefenseSignature);
+                lastDefenseSignature = sig;
+            }
+            if (!changed && !nilo.trace.isDetailed(nilo.level().getGameTime())) return;
+            nilo.trace.event(nilo, "defesa_selecao",
+                    "prio=" + priority
+                            + " selecao=" + (installedFinished ? "terminada_sem_substituicao" : outcome)
+                            + " gatilho=" + trigger
+                            + " proj=" + projectile
+                            + " proposta=" + requestedTask
+                            + " instalada=" + installedTask
+                            + " executada=" + executedTask,
+                    nearestThreat());
+        }
+
+        @Override
+        public void onBlockBreak(BlockPos pos, String blockId, String stage, String reason, String toolId,
+                                 float progress, boolean canHarvest, String brokenToolId) {
+            String finalReason = reason;
+            if ("guarda".equals(reason) && pos.equals(lastBreakDenyPos)) {
+                finalReason = lastBreakDenyReason;
+                lastBreakDenyPos = null;
+            }
+            if ("recusada".equals(stage)) {
+                if (pos.equals(lastDeniedBuildOrBreakPos)) repeatDenyCount++;
+                else {
+                    lastDeniedBuildOrBreakPos = pos.immutable();
+                    repeatDenyCount = 1;
+                }
+            }
+            int op;
+            if ("iniciada".equals(stage) || activeBreakPos == null || !activeBreakPos.equals(pos)) {
+                op = nilo.trace.nextAttemptId();
+                activeBreakAttemptId = op;
+                activeBreakPos = pos.immutable();
+            } else {
+                op = activeBreakAttemptId;
+            }
+            if ("concluida".equals(stage) || "abandonada".equals(stage) || "recusada".equals(stage)) {
+                activeBreakPos = null;
+            }
+            var chain = controller.getTaskRunner().getCurrentTaskChain();
+            var tasks = chain == null ? List.<Task>of() : chain.getTasks();
+            String parent = tasks.size() >= 2 ? tasks.get(tasks.size() - 2).getClass().getSimpleName() : "-";
+            String taskName = tasks.isEmpty() ? "-" : tasks.getLast().getClass().getSimpleName();
+            BlockPos logical = findLogicalTarget(tasks);
+            String purpose = resolvePurpose(pos, tasks);
+            BlockPos supportPos = nilo.blockPosition().below();
+            nilo.trace.event(nilo, "quebra", op,
+                    "resultado=" + stage
+                            + " motivo=" + finalReason
+                            + " proposito=" + purpose
+                            + " bloco=" + blockId
+                            + " blocoPos=(" + pos.toShortString() + ")"
+                            + " ferramenta=" + toolId
+                            + " colhe=" + (canHarvest ? "sim" : "nao")
+                            + " prog=" + Math.round(progress * 100.0F) + "%"
+                            + " alvoLogico=" + (logical == null ? "-" : "(" + logical.toShortString() + ")")
+                            + " apoio=(" + supportPos.toShortString() + ")"
+                            + " tarefa=" + taskName + " pai=" + parent,
+                    "-");
+            if (brokenToolId != null) {
+                nilo.trace.event(nilo, "inventario", op,
+                        "acao=quebra_ferramenta item=" + brokenToolId + " motivo=durabilidade_zero", "-");
+                nilo.trace.recordMilestone(nilo.level().getGameTime(), age, "quebra_ferramenta", brokenToolId);
+            }
+        }
+
+        @Override
+        public void onBuildAttempt(String category, BlockPos targetPos, BlockPos supportPos, String face,
+                                   String materialId, int slot, boolean inHotbar, double distance,
+                                   float curYaw, float curPitch, float wantYaw, float wantPitch,
+                                   String stage, String interactionResult, String blockAfterId) {
+            int op = nilo.trace.nextAttemptId();
+            String finalCat = category;
+            if ("interacao".equals(category)) {
+                var chain = controller.getTaskRunner().getCurrentTaskChain();
+                if (chain != null && chain.getTasks().stream().anyMatch(t -> t.getClass().getSimpleName().contains("Pillar"))) {
+                    finalCat = "apoio_navegacao";
+                }
+            }
+            if ("recusada".equals(stage) && targetPos != null) {
+                if (targetPos.equals(lastDeniedBuildOrBreakPos)) repeatDenyCount++;
+                else {
+                    lastDeniedBuildOrBreakPos = targetPos.immutable();
+                    repeatDenyCount = 1;
+                }
+            }
+            String motivo = "-";
+            if ("recusada".equals(stage) && ((targetPos != null && targetPos.equals(lastPlaceDenyPos))
+                    || (supportPos != null && supportPos.equals(lastPlaceDenyPos)))) {
+                motivo = lastPlaceDenyReason;
+                lastPlaceDenyPos = null;
+            }
+            String targetStr = targetPos == null ? "-" : "(" + targetPos.toShortString() + ")";
+            String supStr = supportPos == null ? "-" : "(" + supportPos.toShortString() + ")";
+            String rotStr = Float.isNaN(wantYaw)
+                    ? String.format(Locale.ROOT, "rot=%.0f/%.0f", curYaw, curPitch)
+                    : String.format(Locale.ROOT, "rot=%.0f/%.0f->%.0f/%.0f", curYaw, curPitch, wantYaw, wantPitch);
+            nilo.trace.event(nilo, "construcao", op,
+                    "cat=" + finalCat + " resultado=" + stage + " inter=" + interactionResult
+                            + " motivo=" + motivo + " blocoDepois=" + blockAfterId
+                            + " mat=" + materialId + " slot=" + slot + " barra=" + (inHotbar ? "sim" : "nao")
+                            + " pos=" + targetStr + " apoio=" + supStr + " face=" + face
+                            + " dist=" + String.format(Locale.ROOT, "%.1f", distance)
+                            + " " + rotStr,
+                    "-");
+        }
+
+        @Override
+        public void onMiningTarget(BlockPos pos, String blockId, String sourceTask, String parentTask) {
+            activeMiningTarget = pos.immutable();
+            String key = pos.toShortString();
+            recentTargetWindow.addLast(key);
+            while (recentTargetWindow.size() > 8) recentTargetWindow.removeFirst();
+            nilo.trace.event(nilo, "rota",
+                    "acao=novo_alvo_mineracao alvo=(" + key + ") bloco=" + blockId + " origem=" + sourceTask,
+                    "-");
+        }
+
+        @Override
+        public void onTargetRejected(BlockPos pos, String blockId, String reason, int stalledTicks) {
+            if (pos.equals(lastRejectedPos)) repeatRejectCount++;
+            else {
+                lastRejectedPos = pos.immutable();
+                repeatRejectCount = 1;
+            }
+            nilo.trace.event(nilo, "alvo_rejeitado",
+                    "alvo=(" + pos.toShortString() + ") bloco=" + blockId
+                            + " motivo=" + reason + " ticksSemAvanco=" + stalledTicks,
+                    "-");
+        }
+
+        @Override
+        public void onToolEconomySelection(String selectedItem, String bestAvailableItem,
+                                           int selectedDamage, int bestDamage, String blockId) {
+            String sig = selectedItem + "|" + bestAvailableItem + "|" + blockId;
+            if (sig.equals(lastEconomySignature)) return;
+            lastEconomySignature = sig;
+            nilo.trace.event(nilo, "ferramenta",
+                    "acao=economia_picareta escolhida=" + selectedItem + ":" + selectedDamage
+                            + " melhorDisponivel=" + bestAvailableItem + ":" + bestDamage
+                            + " bloco=" + blockId + " motivo=economia_picareta",
+                    "-");
         }
     }
 
@@ -419,6 +821,10 @@ final class EngineTask implements CompanionTask {
         return null;
     }
 
+    void syncToEngine() {
+        if (nilo.backpackRevision() != lastSyncedRevision) copyBagToEngine();
+    }
+
     void syncFromEngine() {
         if (!stopping && nilo.workingOn(this) && nilo.isAlive()) copyEngineToBag();
     }
@@ -434,6 +840,7 @@ final class EngineTask implements CompanionTask {
         if (!canWork) {
             currentPermissions = null;
             if (!suspended) {
+                controller.getMobDefenseChain().releaseShields(controller);
                 if (nilo.isUsingItem()) nilo.stopUsingItem();
                 controller.getBaritone().getPathingBehavior().forceCancel();
                 controller.getBaritone().getInputOverrideHandler().clearAllKeys();
@@ -456,6 +863,8 @@ final class EngineTask implements CompanionTask {
         }
         if (!started) {
             started = true;
+            nilo.getInteractionManager().setDiagnosticListener(this.diagnosticListener);
+            controller.setDiagnosticListener(this.diagnosticListener);
             nilo.trace.start(nilo, rootTask == null ? "sem receita" : rootTask.getClass().getSimpleName(), age);
             if (autonomous() && autonomous.reached(bag, engineBag)) {
                 end(WorkNote.COMPLETE);
@@ -472,9 +881,8 @@ final class EngineTask implements CompanionTask {
             end(WorkNote.TIMEOUT);
             return;
         }
-        if (nilo.backpackRevision() != lastSyncedRevision) {
-            copyBagToEngine();
-        }
+        nilo.trace.setActiveTick(age);
+        syncToEngine();
         controller.setShouldDefendFromHostiles(nilo.defend);
         controller.getExtraBaritoneSettings().setPickaxeEconomy(nilo.enginePickaxeEconomy);
         nilo.showAxe(ItemStack.EMPTY);
@@ -506,6 +914,7 @@ final class EngineTask implements CompanionTask {
         nilo.trace.event(nilo, "resultado", "resultado=" + result.name()
                 + " cadeia=" + (lastChainName.isEmpty() ? "-" : lastChainName)
                 + " ação=" + (lastAction.isEmpty() ? "-" : lastAction), nearestThreat());
+        nilo.trace.recordMilestone(nilo.level().getGameTime(), age, "resultado", result.name());
         if (result == WorkNote.NEED_FOOD || result == WorkNote.TIMEOUT || result == WorkNote.NO_RECIPE) {
             nilo.trace.dump(nilo, "resultado=" + result.name());
         }
@@ -535,7 +944,10 @@ final class EngineTask implements CompanionTask {
             interaction.setBreakGuard(pos -> false);
             interaction.setPlaceGuard(pos -> false);
             interaction.setBreakPostHook(null);
+            interaction.setDiagnosticListener(null);
+            controller.setDiagnosticListener(null);
             controller.setFurnaceAccessGuard(null);
+            controller.setSmithingTableAccessGuard(null);
             controller.setContainerAccessGuard(null);
             currentPermissions = null;
             if (autonomous()) {

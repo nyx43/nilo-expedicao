@@ -46,6 +46,7 @@ final class EnchantDiamondKit extends Task {
     private int previousMissing = -1;
     private long previousEnchanted = -1;
     private boolean reportedStall;
+    private String lastMilestoneDecision = "";
 
     String decision() {
         return decision;
@@ -55,16 +56,25 @@ final class EnchantDiamondKit extends Task {
         int diamonds = controller.getItemStorage().getItemCountInventoryOnly(Items.DIAMOND);
         int missing = remainingDiamondsNeeded(nilo, table != null);
         long enchanted = completed(nilo);
+        if (!decision.equals(lastMilestoneDecision)) {
+            lastMilestoneDecision = decision;
+            nilo.trace.recordMilestone(nilo.level().getGameTime(), age, "kit_decisao",
+                    decision + " diam=" + diamonds + " rest=" + missing + " enc=" + enchanted + "/9");
+        }
         if (diamonds != previousDiamonds || missing != previousMissing || enchanted != previousEnchanted) {
             previousDiamonds = diamonds;
             previousMissing = missing;
             previousEnchanted = enchanted;
             lastProgress = age;
             reportedStall = false;
-            nilo.trace.event(nilo, "kit custoRestante=" + missing + " encantadas=" + enchanted + "/9");
+            nilo.trace.event(nilo, "progresso",
+                    "categoria=avanco_objetivo kit custoRestante=" + missing + " encantadas=" + enchanted + "/9", "-");
         } else if (!reportedStall && age - lastProgress >= 1200) {
             reportedStall = true;
-            nilo.trace.event(nilo, "sem_progresso", "kit sem mudança diamantes=" + diamonds
+            String cat = (decision.startsWith("repor ") || decision.startsWith("obter ") || decision.startsWith("fabricar "))
+                    ? "trabalho_prerequisito" : "impasse";
+            nilo.trace.event(nilo, "sem_progresso", "categoria=" + cat
+                    + " criterio=kit_1200t kit sem mudança diamantes=" + diamonds
                     + " custoRestante=" + missing + " encantadas=" + enchanted + "/9"
                     + " decisao=" + decision, "-");
             nilo.trace.dump(nilo, "kit sem mudança de diamantes ou peças por 1200 ticks");

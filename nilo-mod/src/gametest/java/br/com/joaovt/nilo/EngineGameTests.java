@@ -216,9 +216,13 @@ public final class EngineGameTests implements FabricGameTest {
             test.assertFalse(owner.isAlive(), "Dono morreu");
             suspendedAt[0] = nilo.blockPosition().immutable();
         });
-        seq.thenIdle(10);
+        // Cruzar dois prazos do ticket (80 ticks) sem deixar a ordem avançar.
+        seq.thenIdle(170);
         seq.thenExecute(() -> {
             test.assertTrue(nilo.collecting(), "Ordem do motor preservada durante a morte do dono");
+            test.assertTrue(nilo.hasWorkTicket(), "Manter ticket da ordem até retomada ou cancelamento");
+            test.assertTrue(nilo.blockPosition().distManhattan(suspendedAt[0]) <= 1,
+                    "A suspensão não pode continuar caminhando para a meta");
             test.assertTrue(menu.note() != WorkNote.PAUSED && menu.note() != WorkNote.CANCELLED,
                     "Nota não pode virar PAUSED/CANCELLED: " + menu.note());
             var respawned = test.getLevel().getServer().getPlayerList()

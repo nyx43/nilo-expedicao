@@ -50,6 +50,11 @@ public final class MiningProgressChecker {
       return tick - this.lastProgressTick < MOVEMENT_TIMEOUT_TICKS;
    }
 
+   public int ticksSinceProgress(PlayerEngineController mod) {
+      long tick = mod.getWorld().getGameTime();
+      return this.lastProgressTick == 0L ? 0 : (int) Math.max(0L, tick - this.lastProgressTick);
+   }
+
    public void reset() {
       this.visitedPositions.clear();
       this.bestBreakProgress.clear();

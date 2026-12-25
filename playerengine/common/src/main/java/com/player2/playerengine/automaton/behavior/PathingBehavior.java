@@ -56,6 +56,7 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
    private boolean pausedThisTick;
    private boolean cancelRequested;
    private boolean calcFailedLastTick;
+   private String lastDiagnosticEvent = "-";
    private volatile AbstractNodeCostSearch inProgress;
    private final Object pathCalcLock = new Object();
    private final Object pathPlanLock = new Object();
@@ -76,8 +77,38 @@ public final class PathingBehavior extends Behavior implements IPathingBehavior 
       this.calcFailedLastTick = curr.contains(PathEvent.CALC_FAILED);
 
       for (PathEvent event : curr) {
+         if (event == PathEvent.CALC_FAILED || event == PathEvent.CANCELED || event == PathEvent.CALC_STARTED
+            || event == PathEvent.CALC_FINISHED_NOW_EXECUTING || event == PathEvent.AT_GOAL
+            || event == PathEvent.NEXT_CALC_FAILED) {
+            this.lastDiagnosticEvent = event.name();
+         }
          this.baritone.getGameEventHandler().onPathEvent(event);
       }
+   }
+
+   public String getDiagnosticRouteState() {
+      if (this.pausedThisTick) {
+         return "pausada";
+      }
+      if (this.current != null) {
+         return "ativa";
+      }
+      if (this.inProgress != null) {
+         return "calculando";
+      }
+      if (this.calcFailedLastTick) {
+         return "falha";
+      }
+      if (this.goal != null) {
+         return "espera";
+      }
+      return "sem_solicitacao";
+   }
+
+   public String consumeLastDiagnosticEvent() {
+      String event = this.lastDiagnosticEvent;
+      this.lastDiagnosticEvent = "-";
+      return event;
    }
 
    @Override

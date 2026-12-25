@@ -323,17 +323,7 @@ public class BeatMinecraftTask extends Task {
    }
 
    public static boolean isTaskRunning(PlayerEngineController mod, Task task) {
-      if (task == null) {
-         Debug.logInternal("Task is null");
-         return false;
-      } else {
-         boolean taskActive = task.isActive();
-         boolean taskFinished = task.isFinished();
-         Debug.logInternal("Task is not null");
-         Debug.logInternal("Task is " + (taskActive ? "active" : "not active"));
-         Debug.logInternal("Task is " + (taskFinished ? "finished" : "not finished"));
-         return taskActive && !taskFinished;
-      }
+      return task != null && task.isActive() && task.controller == mod && !task.isFinished();
    }
 
    public static void throwAwayItems(PlayerEngineController mod, Item... items) {
@@ -421,7 +411,7 @@ public class BeatMinecraftTask extends Task {
             skipNight[0] = false;
             return Double.NEGATIVE_INFINITY;
          } else {
-            if (this.lastTask instanceof PlaceBedAndSetSpawnTask && this.lastTask.isFinished()) {
+            if (this.lastTask instanceof PlaceBedAndSetSpawnTask && this.lastTask.controller == this.mod && this.lastTask.isFinished()) {
                skipNight[0] = true;
                mod.log("Failed to sleep :(");
                mod.log("Skipping night");
@@ -908,7 +898,7 @@ public class BeatMinecraftTask extends Task {
          : mod.getBlockScanner()
             .getNearestBlock(
                (Predicate<BlockPos>)(blockPos -> {
-                  if (this.blacklistedChests.contains(blockPos)) {
+                  if (this.blacklistedChests.contains(blockPos) || !mod.canAccessContainer(blockPos)) {
                      return false;
                   } else {
                      boolean isUnopenedChest = WorldHelper.isUnopenedChest(mod, blockPos);
@@ -1822,9 +1812,8 @@ public class BeatMinecraftTask extends Task {
                         return this.lastTask;
                      }
 
-                     if (!this.changedTaskTimer.elapsed() && this.lastTask != null && !this.lastGather.bypassForceCooldown && isTaskRunning(mod, this.lastTask)
-                        )
-                      {
+                     if (!this.changedTaskTimer.elapsed() && this.lastGather != null
+                        && !this.lastGather.bypassForceCooldown && isTaskRunning(mod, this.lastTask)) {
                         return this.lastTask;
                      }
 
@@ -1847,6 +1836,7 @@ public class BeatMinecraftTask extends Task {
                      if (!sameTask
                         && this.prevLastGather == toGather
                         && this.lastTask != null
+                        && this.lastGather != null
                         && this.lastGather.calculatePriority(mod) > 0.0
                         && isTaskRunning(mod, this.lastTask)) {
                         mod.logWarning("might be stuck or switching too much, forcing current resource for a bit more");
@@ -1907,9 +1897,9 @@ public class BeatMinecraftTask extends Task {
                            }
                         }
 
-                        this.lastTask = task;
+                        this.lastTask = this.reuseEquivalentChild(task);
                         this.changedTaskTimer.reset();
-                        return task;
+                        return this.lastTask;
                      }
                   } else if (this.needsBuildingMaterials(mod)) {
                      this.setDebugState("Collecting building materials.");

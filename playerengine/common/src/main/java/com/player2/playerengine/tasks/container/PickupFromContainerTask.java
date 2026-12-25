@@ -71,17 +71,13 @@ public class PickupFromContainerTask extends Task {
                         return new EnsureFreeInventorySlotTask();
                      }
 
-                     ItemStack toMove = stack.copy();
-                     int moveAmount = Math.min(toMove.getCount(), needed);
-                     toMove.setCount(moveAmount);
-                     playerInventory.insertStack(toMove);
-                     int moved = moveAmount - toMove.getCount();
-                     if (moved > 0) {
-                        stack.shrink(moved);
-                        containerInventory.setItem(i, stack);
-                        container.setChanged();
-                        this.controller.getItemStorage().registerSlotAction();
+                     if (!this.controller.canAccessContainer(this.containerPos)
+                        || this.controller.getWorld().getBlockEntity(this.containerPos) != container) {
+                        this.accessDenied = true;
+                        this.setDebugState("Container access denied.");
+                        return null;
                      }
+                     ContainerWithdrawal.move(this.controller, container, i, stack, needed);
 
                      return null;
                   }

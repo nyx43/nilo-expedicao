@@ -72,8 +72,8 @@ final class EngineTorchRestock extends SingleTaskChain {
 
         int coalReserve = Math.min(initialCoal, EngineLights.SMELT_COAL_RESERVE);
         int targetCoal = initialCoal > 0 ? initialCoal + 1 : 1;
-        setTask(new TorchRestockTask(nilo, nilo.blockPosition().immutable(), coalReserve, targetCoal));
-        attemptsLeft--;
+        int torchesBefore = EngineLights.countTorches(bag);
+        setTask(new TorchRestockTask(nilo, nilo.blockPosition().immutable(), coalReserve, targetCoal, torchesBefore, initialCoal));
         return 50.5F;
     }
 
@@ -98,6 +98,19 @@ final class EngineTorchRestock extends SingleTaskChain {
 
     @Override
     protected void onTaskFinish(PlayerEngineController ignored) {
+        if (mainTask instanceof TorchRestockTask restock && restock.age > 0) {
+            var bag = nilo.getLivingInventory();
+            int torchesAfter = EngineLights.countTorches(bag);
+            int coalAfter = EngineLights.countPlain(bag, Items.COAL);
+            nilo.trace.event(nilo, "inventario",
+                    "acao=fim_reposicao_tochas origem=EngineTorchRestock"
+                            + " tochasAntes=" + restock.torchesBefore
+                            + " tochasDepois=" + torchesAfter
+                            + " ganhoTochas=" + (torchesAfter - restock.torchesBefore)
+                            + " carvaoAntes=" + restock.coalBefore
+                            + " carvaoDepois=" + coalAfter,
+                    "-");
+        }
         setTask(null);
         cooldown = nilo.tickCount + RESTOCK_COOLDOWN;
     }
@@ -105,22 +118,36 @@ final class EngineTorchRestock extends SingleTaskChain {
     @Override
     public String getName() { return "Reposição de tochas"; }
 
-    private static final class TorchRestockTask extends Task {
+    private final class TorchRestockTask extends Task {
         private final NiloEntity nilo;
         private final BlockPos origin;
         private final int coalReserve;
         private final int targetCoal;
+        private final int torchesBefore;
+        private final int coalBefore;
         private int age;
         private boolean done;
 
-        TorchRestockTask(NiloEntity nilo, BlockPos origin, int coalReserve, int targetCoal) {
+        TorchRestockTask(NiloEntity nilo, BlockPos origin, int coalReserve, int targetCoal, int torchesBefore, int coalBefore) {
             this.nilo = nilo;
             this.origin = origin;
             this.coalReserve = coalReserve;
             this.targetCoal = targetCoal;
+            this.torchesBefore = torchesBefore;
+            this.coalBefore = coalBefore;
         }
 
-        @Override protected void onStart() {}
+        @Override protected void onStart() {
+            // A consulta de prioridade pode perder para outra cadeia ou ser cancelada.
+            // Retomar a mesma tarefa interrompida também não consome outra tentativa.
+            if (age != 0) return;
+            attemptsLeft--;
+            nilo.trace.event(nilo, "inventario",
+                    "acao=inicio_reposicao_tochas origem=EngineTorchRestock"
+                            + " tochasAntes=" + torchesBefore + " carvaoAntes=" + coalBefore
+                            + " reservaCarvao=" + coalReserve + " alvoCarvao=" + targetCoal
+                            + " tentativasRestantes=" + attemptsLeft, "-");
+        }
 
         @Override
         protected Task onTick() {
@@ -138,7 +165,7 @@ final class EngineTorchRestock extends SingleTaskChain {
                 done = true;
                 return null;
             }
-            if (EngineLights.craftBatchFromSurplus(level, bag, coalReserve, true)) {
+            if (EngineLights.craftBatchFromSurplus(level, bag, coalReserve, false, nilo, "EngineTorchRestock")) {
                 done = true;
                 return null;
             }

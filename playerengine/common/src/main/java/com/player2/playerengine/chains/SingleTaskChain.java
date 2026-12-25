@@ -10,10 +10,31 @@ public abstract class SingleTaskChain extends TaskChain {
    protected Task mainTask = null;
    private boolean interrupted = false;
    private final PlayerEngineController mod;
+   private String lastProposedTask = "-";
+   private String lastSelectionOutcome = "nenhuma";
+   private boolean lastFinishedWithoutReplacement = false;
 
    public SingleTaskChain(TaskRunner runner) {
       super(runner);
       this.mod = runner.getMod();
+   }
+
+   public void resetDiagnosticTick() {
+      this.lastProposedTask = "-";
+      this.lastSelectionOutcome = "nenhuma";
+      this.lastFinishedWithoutReplacement = false;
+   }
+
+   public String getLastProposedTask() {
+      return this.lastProposedTask;
+   }
+
+   public String getLastSelectionOutcome() {
+      return this.lastSelectionOutcome;
+   }
+
+   public boolean didFinishWithoutReplacement() {
+      return this.lastFinishedWithoutReplacement;
    }
 
    @Override
@@ -34,7 +55,11 @@ public abstract class SingleTaskChain extends TaskChain {
             if (!this.mainTask.isFinished() && !this.mainTask.stopped()) {
                this.mainTask.tick(this);
             } else {
+               Task finishedTask = this.mainTask;
                this.onTaskFinish(this.mod);
+               if (this.mainTask != null && this.mainTask == finishedTask) {
+                  this.lastFinishedWithoutReplacement = true;
+               }
             }
          }
       }
@@ -49,7 +74,13 @@ public abstract class SingleTaskChain extends TaskChain {
    }
 
    public void setTask(Task task) {
+      this.lastProposedTask = task == null ? "null" : task.getClass().getSimpleName();
       if (this.mainTask == null || !this.mainTask.equals(task)) {
+         if (this.mainTask == null && task == null) {
+            this.lastSelectionOutcome = "nenhuma";
+         } else {
+            this.lastSelectionOutcome = task == null ? "limpa" : "instalada";
+         }
          if (this.mainTask != null) {
             this.mainTask.stop(task);
          }
@@ -58,6 +89,10 @@ public abstract class SingleTaskChain extends TaskChain {
          if (task != null) {
             task.reset();
          }
+      } else {
+         this.lastSelectionOutcome = (task != null && this.mainTask.getClass() == task.getClass())
+            ? "mantida_mesma_classe"
+            : "mantida_por_igualdade";
       }
    }
 

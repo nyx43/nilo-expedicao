@@ -42,6 +42,10 @@ public class SmeltInFurnaceTask extends ResourceTask {
       return task;
    }
 
+   public BlockPos getFurnacePos() {
+      return this.furnacePos;
+   }
+
    public int batchTransfers() {
       return this.batchTransfers;
    }

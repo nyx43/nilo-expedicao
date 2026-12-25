@@ -3,6 +3,7 @@ package com.player2.playerengine.tasks.resources;
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.TaskCatalogue;
 import com.player2.playerengine.multiversion.item.ItemVer;
+import com.player2.playerengine.util.helpers.FoodHelper;
 import com.player2.playerengine.tasks.CraftInInventoryTask;
 import com.player2.playerengine.tasks.container.SmeltInFurnaceTask;
 import com.player2.playerengine.tasks.movement.PickupDroppedItemTask;
@@ -241,16 +242,9 @@ public class CollectFoodTask extends Task {
    public static int calculateReadyFoodScore(PlayerEngineController controller) {
       int result = 0;
       for (ItemStack stack : controller.getItemStorage().getItemStacksPlayerInventory(true)) {
-         if (ItemVer.isFood(stack)
-            && !isRawMeatOrPotato(stack.getItem())
-            && !stack.is(Items.ROTTEN_FLESH)
-            && !stack.is(Items.SPIDER_EYE)
-            && !stack.is(Items.PUFFERFISH)
-            && !stack.is(Items.POISONOUS_POTATO)) {
-            var comp = ItemVer.getFoodComponent(stack.getItem());
-            if (comp != null) {
-               result += comp.getHunger() * stack.getCount();
-            }
+         var food = FoodHelper.foodForEating(stack, false);
+         if (food != null && !isRawMeatOrPotato(stack.getItem()) && !FoodHelper.isReservedForDelivery(controller, stack)) {
+            result += food.nutrition() * stack.getCount();
          }
       }
       return result;
