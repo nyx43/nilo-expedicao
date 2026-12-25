@@ -193,6 +193,14 @@ public interface WorldHelper {
       return -1;
    }
 
+   /** Um corpo na borda pode estar apoiado em mais de uma coluna. */
+   static boolean supportsFeet(LivingEntity entity, BlockPos pos) {
+      if (pos.getY() != entity.getBlockY() - 1) return false;
+      var box = entity.getBoundingBox();
+      return box.maxX > pos.getX() && box.minX < pos.getX() + 1
+         && box.maxZ > pos.getZ() && box.minZ < pos.getZ() + 1;
+   }
+
    static boolean canBreak(PlayerEngineController controller, BlockPos pos) {
       return controller.getWorld().getBlockState(pos).getDestroySpeed(controller.getWorld(), pos) >= 0.0F
          && !controller.getExtraBaritoneSettings().shouldAvoidBreaking(pos)

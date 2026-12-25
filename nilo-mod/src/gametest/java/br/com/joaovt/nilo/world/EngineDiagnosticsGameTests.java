@@ -60,6 +60,8 @@ public final class EngineDiagnosticsGameTests implements FabricGameTest {
                     nilo, "Retomada após Mob Defense registrada: " + nilo.trace.shortSummary(test.getLevel().getGameTime()));
             assertShort(test, nilo.getLivingInventory().armor.stream().anyMatch(s -> s.is(Items.DIAMOND_CHESTPLATE)),
                     nilo, "Peitoral fabricado e equipado após ameaça: " + nilo.trace.shortSummary(test.getLevel().getGameTime()));
+            test.assertTrue(nilo.getY() >= zPos.getY() - 1,
+                    "A fuga deve preservar o acesso à bancada sem cair da plataforma");
             int spent = (nilo.getLivingInventory().armor.stream().anyMatch(s -> s.is(Items.DIAMOND_CHESTPLATE)) ? 8 : 0)
                     + (nilo.getLivingInventory().armor.stream().anyMatch(s -> s.is(Items.DIAMOND_HELMET)) ? 5 : 0)
                     + (nilo.getLivingInventory().armor.stream().anyMatch(s -> s.is(Items.DIAMOND_LEGGINGS)) ? 7 : 0)

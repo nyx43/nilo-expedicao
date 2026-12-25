@@ -465,18 +465,8 @@ public class MobDefenseChain extends SingleTaskChain {
             } else if ("continue_run_away".equals(proposal.trigger()) && this.runAwayTask != null && !this.runAwayTask.isFinished()) {
                this.setTask(this.runAwayTask);
             } else {
-               boolean wallFallback = proposal.action() == DefenseAction.RETREAT_FROM_SHOOTER;
-               // A defesa pode ordenar fuga antes que o esqueleto comece a puxar o arco.
-               // Nesse caso a rota é horizontal, mas a primeira avaliação de parede continua livre.
-               Entity archer = wallFallback ? proposal.targetEntity() : null;
-               if (!wallFallback && proposal.runAwayIncludeSkeletons() && mod.getPlayer().getHealth() <= 10.0F) {
-                  archer = mod.getEntityTracker().getHostiles().stream()
-                     .filter(mob -> mob instanceof Skeleton && mob.isAlive() && mob.isHolding(Items.BOW)
-                        && mob.closerThan(mod.getPlayer(), DANGER_KEEP_DISTANCE))
-                     .min(Comparator.comparingDouble(mob -> mob.distanceToSqr(mod.getPlayer()))).orElse(null);
-               }
-               RunAwayFromHostilesTask runHostiles = archer != null
-                  ? RunAwayFromHostilesTask.fromShooter(DANGER_KEEP_DISTANCE, archer, wallFallback)
+               RunAwayFromHostilesTask runHostiles = proposal.action() == DefenseAction.RETREAT_FROM_SHOOTER
+                  ? RunAwayFromHostilesTask.fromShooter(DANGER_KEEP_DISTANCE, proposal.targetEntity())
                   : new RunAwayFromHostilesTask(DANGER_KEEP_DISTANCE, proposal.runAwayIncludeSkeletons());
                runHostiles.controller = mod;
                this.setTask(runHostiles);

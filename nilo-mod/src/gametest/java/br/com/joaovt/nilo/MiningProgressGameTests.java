@@ -15,6 +15,39 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
 
 public final class MiningProgressGameTests implements FabricGameTest {
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_engine_stalled_vein", timeoutTicks = 650)
+    public void retriesOutsideTheStalledVeinBeforeItsNeighbours(GameTestHelper test) {
+        var owner = player(test);
+        var nilo = firstCall(test, owner);
+        var bag = open(owner, nilo).getContainer();
+        for (int x = 0; x < 13; x++) for (int z = 0; z < 13; z++) {
+            test.setBlock(x, 0, z, Blocks.COBBLESTONE);
+            for (int y = 1; y <= 3; y++) test.setBlock(x, y, z, Blocks.AIR);
+        }
+        var start = test.absolutePos(new BlockPos(5, 1, 5));
+        nilo.moveTo(start.getX() + 0.5, start.getY(), start.getZ() + 0.5, 0, 0);
+        var blocked = new BlockPos(7, 1, 5);
+        var neighbour = blocked.south();
+        var openOre = new BlockPos(5, 1, 2);
+        test.setBlock(blocked, Blocks.IRON_ORE);
+        var pos = test.absolutePos(blocked);
+        nilo.addTag("nilo_test_mining_stall:" + pos.asLong());
+        bag.setItem(0, new ItemStack(Items.STONE_PICKAXE));
+        test.assertTrue(command(owner, "motor autonomo pegar raw_iron 1") == 1, "Iniciar coleta de ferro");
+        var seq = test.startSequence();
+        seq.thenWaitUntil(() -> test.assertTrue(pos.equals(nilo.getInteractionManager().getMiningPos()),
+                "Tentou abrir o veio bloqueado"));
+        seq.thenExecute(() -> {
+            test.setBlock(neighbour, Blocks.IRON_ORE);
+            test.setBlock(openOre, Blocks.IRON_ORE);
+        });
+        seq.thenWaitUntil(() -> test.assertTrue(test.getBlockState(openOre).isAir()
+                && test.getBlockState(blocked).is(Blocks.IRON_ORE)
+                && test.getBlockState(neighbour).is(Blocks.IRON_ORE)
+                && bag.countItem(Items.RAW_IRON) == 1, "Coletou o minério fora do veio recusado"));
+        seq.thenSucceed();
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_engine_stalled_ore", timeoutTicks = 850)
     public void abandonsSelectedStalledOreAndCollectsAnother(GameTestHelper test) {
         var owner = player(test);

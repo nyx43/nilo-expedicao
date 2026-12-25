@@ -375,15 +375,19 @@ public class MineAndCollectTask extends ResourceTask {
                known.add(candidate.immutable());
             }
          }
+         // Após um veto, tentar outra frente antes de testar o veio inteiro pela mesma entrada.
+         // Manter os vizinhos como alternativa se não existir rota independente.
          var candidates = known.stream()
             .filter(pos -> !this.stalledUntil.containsKey(pos))
-            .sorted(Comparator.<BlockPos>comparingDouble(pos ->
-               com.player2.playerengine.util.helpers.BaritoneHelper.calculateGenericHeuristic(origin, Vec3.atCenterOf(pos)))
+            .sorted(Comparator.<BlockPos, Boolean>comparing(this::nearRejectedTarget)
+               .thenComparingDouble(pos ->
+                  com.player2.playerengine.util.helpers.BaritoneHelper.calculateGenericHeuristic(origin, Vec3.atCenterOf(pos)))
                .thenComparingLong(BlockPos::asLong))
             .filter(pos -> this.isValid(mod, pos)).limit(12).toList();
          BlockPos best = null;
          double score = Double.POSITIVE_INFINITY;
          for (BlockPos pos : candidates) {
+            if (best != null && this.nearRejectedTarget(pos) && !this.nearRejectedTarget(best)) break;
             int ore = this.veinSize(mod, pos);
             double approach = com.player2.playerengine.util.helpers.BaritoneHelper.calculateGenericHeuristic(origin, Vec3.atCenterOf(pos));
             double perOre = (12 + approach) / Math.sqrt(ore);
@@ -394,6 +398,14 @@ public class MineAndCollectTask extends ResourceTask {
          }
          return best == null ? new Tuple<>(Double.POSITIVE_INFINITY, Optional.empty())
             : new Tuple<>(BlockPosVer.getSquaredDistance(best, origin), Optional.of(best));
+      }
+
+      private boolean nearRejectedTarget(BlockPos pos) {
+         if (this.stalledUntil.isEmpty()) return false;
+         for (Direction direction : Direction.values()) {
+            if (this.stalledUntil.containsKey(pos.relative(direction))) return true;
+         }
+         return false;
       }
 
       private int veinSize(PlayerEngineController mod, BlockPos start) {
@@ -482,6 +494,12 @@ public class MineAndCollectTask extends ResourceTask {
          }
 
          var world = mod.getWorld();
+         // Uma passagem aberta sob areia, cascalho ou líquido deixa de ser segura ao retirar o teto.
+         if (allowClearing && !isClearStandingSpace(mod, head)) {
+            if (!isLoaded(mod, head.above())) return false;
+            var ceiling = world.getBlockState(head.above());
+            if (ceiling.getBlock() instanceof FallingBlock || isLiquidOrHazard(ceiling)) return false;
+         }
          BlockState supportState = world.getBlockState(support);
          if (isLiquidOrHazard(supportState) || supportState.getBlock() instanceof FallingBlock
             || !supportState.isFaceSturdy(world, support, Direction.UP)) {
@@ -495,7 +513,8 @@ public class MineAndCollectTask extends ResourceTask {
          }
 
          for (Direction direction : LATERAL_DIRECTIONS) {
-            if (isLiquidOrHazard(mod.getWorld().getBlockState(feet.relative(direction)))
+            if (!isLoaded(mod, feet.relative(direction))
+               || isLiquidOrHazard(mod.getWorld().getBlockState(feet.relative(direction)))
                || isLiquidOrHazard(mod.getWorld().getBlockState(head.relative(direction)))) {
                return false;
             }
@@ -604,7 +623,7 @@ public class MineAndCollectTask extends ResourceTask {
          this.miningPos = newPos;
          PlayerEngineController mod = this.controller;
          BlockPos feet = mod.getPlayer().blockPosition();
-         boolean underfoot = !mod.getBaritoneSettings().allowDiggingDown.get() && newPos.equals(feet.below());
+         boolean underfoot = !mod.getBaritoneSettings().allowDiggingDown.get() && WorldHelper.supportsFeet(mod.getPlayer(), newPos);
          if (!underfoot && this.lateralFeet == null) {
             if (this.activeDestroyTask == null || !newPos.equals(this.activeDestroyTask.getPos())) {
                this.activeDestroyTask = new DestroyBlockTask(newPos);

@@ -410,11 +410,19 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
             // Semeia lastVisited=(5,1,5) sem tocha para evitar colocação em bloco vizinho.
             nilo.getLivingInventory().main.set(0, ItemStack.EMPTY);
             nilo.moveTo(torchPos.getX() + 0.5, torchPos.getY(), torchPos.getZ() + 0.5, 0, 0);
-            lights.tick(owner, nilo.getLivingInventory(), false);
+            lights.tick(owner, nilo.getLivingInventory(), java.util.Set.of());
             nilo.getLivingInventory().main.set(0, new ItemStack(Items.TORCH, 4));
             var stepPos = test.absolutePos(new BlockPos(6, 1, 5));
             nilo.moveTo(stepPos.getX() + 0.5, stepPos.getY(), stepPos.getZ() + 0.5, 0, 0);
-            lights.tick(owner, nilo.getLivingInventory(), false);
+            var reserved = new java.util.HashSet<BlockPos>();
+            for (var p : BlockPos.betweenClosed(stepPos.offset(-1, 0, -1), stepPos.offset(1, 0, 1))) {
+                reserved.add(p.immutable());
+            }
+            new EngineLights(nilo).tick(owner, nilo.getLivingInventory(), reserved);
+            test.assertTrue(test.getLevel().getBlockState(torchPos).isAir()
+                    && EngineLights.countTorches(nilo.getLivingInventory()) == 4,
+                    "A iluminação não deve ocupar o apoio previsto pela navegação");
+            lights.tick(owner, nilo.getLivingInventory(), java.util.Set.of());
             test.assertTrue(test.getLevel().getBlockState(torchPos).is(Blocks.TORCH),
                     "Estado real: tocha colocada em (5,1,5)");
             // Quebra a mesma tocha, libera o pickup do drop real e aguarda luz cair e espaço ficar livre.
@@ -441,10 +449,10 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
             var saved2 = nilo.getLivingInventory().main.get(0).copy();
             nilo.getLivingInventory().main.set(0, ItemStack.EMPTY);
             nilo.moveTo(torchPos.getX() + 0.5, torchPos.getY(), torchPos.getZ() + 0.5, 0, 0);
-            lights2.tick(owner, nilo.getLivingInventory(), false);
+            lights2.tick(owner, nilo.getLivingInventory(), java.util.Set.of());
             nilo.getLivingInventory().main.set(0, saved2.isEmpty() ? new ItemStack(Items.TORCH, 4) : saved2);
             nilo.moveTo(stepPos.getX() + 0.5, stepPos.getY(), stepPos.getZ() + 0.5, 0, 0);
-            lights2.tick(owner, nilo.getLivingInventory(), false);
+            lights2.tick(owner, nilo.getLivingInventory(), java.util.Set.of());
             test.assertTrue(test.getLevel().getBlockState(torchPos).is(Blocks.TORCH),
                     "Estado real: tocha recolocada em (5,1,5)");
             // Coloca também uma tocha solta em outra coordenada para recolhimento separado.
@@ -487,7 +495,9 @@ public final class EngineDiagnosticsPhase11AGameTests implements FabricGameTest 
         seq.thenExecute(() -> nilo.work(new EngineTask(nilo, nilo.backpack(), AutonomousGather.enchantedKit(nilo), 0)));
         seq.thenWaitUntil(() -> {
             var ev = nilo.trace.recent(test.getLevel().getGameTime());
-            boolean noTool = ev.stream().anyMatch(e -> e.contains("tipo=oportunidade_resumo") && e.contains("sem_ferramenta="));
+            boolean noTool = ev.stream().anyMatch(e -> e.contains("tipo=oportunidade_resumo") && e.contains("sem_ferramenta=")
+                    && e.contains("item=minecraft:raw_iron") && e.contains("motivo=sem_ferramenta")
+                    && e.contains("exemplo=(" + test.absolutePos(new BlockPos(6, 1, 5)).toShortString() + ")"));
             assertShort(test, noTool, nilo, "Resumo de oportunidade registrou sem_ferramenta para IRON_ORE");
         });
         seq.thenExecute(() -> {

@@ -25,10 +25,9 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
-/** Coloca tochas e repõe lotes de 4 abaixo de 20 preservando combustível de fundição. */
+/** Posiciona tochas e executa a receita da reposição autorizada. */
 final class EngineLights {
     static final int RESTOCK_THRESHOLD = 20;
-    static final int BATCH_SIZE = 4;
     static final int SMELT_COAL_RESERVE = 6;
     private static final int DARK_LEVEL = 8;
     private static final int TORCH_SPACING = 3;
@@ -36,21 +35,14 @@ final class EngineLights {
     private final NiloEntity nilo;
     private final Set<BlockPos> attempted = new HashSet<>();
     private BlockPos lastVisited;
-    private int nextCraft;
 
     EngineLights(NiloEntity nilo) {
         this.nilo = nilo;
     }
 
-    void tick(ServerPlayer owner, LivingEntityInventory bag, boolean smelting) {
+    void tick(ServerPlayer owner, LivingEntityInventory bag, Set<BlockPos> reserved) {
         if (!nilo.engineLights || owner == null || !nilo.canControl(owner)) return;
         if (!(nilo.level() instanceof ServerLevel level) || !allowed(level, owner, nilo.blockPosition())) return;
-
-        int torchCount = countTorches(bag);
-        if (torchCount < RESTOCK_THRESHOLD && nilo.tickCount >= nextCraft) {
-            nextCraft = nilo.tickCount + 100;
-            craftBatchFromSurplus(level, bag, SMELT_COAL_RESERVE, smelting, nilo, "EngineLights_excedente");
-        }
 
         BlockPos now = nilo.blockPosition();
         if (now.equals(lastVisited)) return;
@@ -59,13 +51,15 @@ final class EngineLights {
 
         int torchSlot = torchSlot(bag);
         if (torchSlot < 0) return;
-        if (previous != null && !previous.equals(now) && darkSpot(level, owner, previous)
+        // Na subida a posição anterior pode receber um pilar no próximo passo.
+        if (previous != null && previous.getY() >= now.getY() && !reserved.contains(previous)
+                && darkSpot(level, owner, previous)
                 && attempt(level, owner, bag, torchSlot, previous)) return;
         for (int dx = -1; dx <= 1; dx++) {
             for (int dz = -1; dz <= 1; dz++) {
                 if (dx == 0 && dz == 0) continue;
                 BlockPos candidate = now.offset(dx, 0, dz);
-                if (candidate.equals(now) || !darkSpot(level, owner, candidate)) continue;
+                if (reserved.contains(candidate) || !darkSpot(level, owner, candidate)) continue;
                 if (attempt(level, owner, bag, torchSlot, candidate)) return;
             }
         }
@@ -95,6 +89,15 @@ final class EngineLights {
         return count;
     }
 
+    static int recipeYield(ServerLevel level, Item fuel) {
+        var input = CraftingInput.of(1, 2, List.of(fuel.getDefaultInstance(), Items.STICK.getDefaultInstance()));
+        var recipe = level.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, level).orElse(null);
+        if (recipe == null) return 0;
+        var result = recipe.value().assemble(input, level.registryAccess());
+        return result.is(Items.TORCH) && BackpackCrafting.plain(result) && result.isItemEnabled(level.enabledFeatures())
+                ? result.getCount() : 0;
+    }
+
     static boolean craftBatchFromSurplus(ServerLevel level, LivingEntityInventory bag, int coalReserve, boolean preserveCharcoal) {
         return craftBatchFromSurplus(level, bag, coalReserve, preserveCharcoal, null, "desconhecido");
     }
@@ -108,7 +111,7 @@ final class EngineLights {
         for (int i = 0; i < bag.main.size(); i++) staged.main.set(i, bag.main.get(i).copy());
         int torchesBefore = countTorches(bag);
         ItemStack fuel = ItemStack.EMPTY;
-        if (!preserveCharcoal) {
+        if (!preserveCharcoal && countPlain(staged, Items.CHARCOAL) > 0 && recipeYield(level, Items.CHARCOAL) > 0) {
             for (var stack : staged.main) {
                 if (stack.is(Items.CHARCOAL) && BackpackCrafting.plain(stack)) {
                     fuel = stack;
@@ -139,7 +142,7 @@ final class EngineLights {
         var recipe = level.getRecipeManager().getRecipeFor(RecipeType.CRAFTING, input, level).orElse(null);
         if (recipe == null) return false;
         var torches = recipe.value().assemble(input, level.registryAccess());
-        if (!torches.is(Items.TORCH) || torches.isEmpty() || !torches.isItemEnabled(level.enabledFeatures())) return false;
+        if (!torches.is(Items.TORCH) || torches.isEmpty() || !BackpackCrafting.plain(torches) || !torches.isItemEnabled(level.enabledFeatures())) return false;
         String fuelId = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(fuel.getItem()).toString();
         fuel.shrink(1);
         sticks.shrink(1);

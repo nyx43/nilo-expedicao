@@ -27,6 +27,8 @@ public final class EngineRestockRegressionGameTests implements FabricGameTest {
             t.setBlock(x, 0, z, Blocks.STONE);
             for (int y = 1; y < 5; y++) t.setBlock(x, y, z, Blocks.AIR);
         }
+        // Isolar o saldo da fabricação do consumo por iluminação durante a noite.
+        t.setBlock(5, 0, 5, Blocks.SEA_LANTERN);
         owner.moveTo(t.absolutePos(new BlockPos(3, 1, 5)), 0, 0);
         var n = NiloMod.COMPANION.create(t.getLevel());
         n.bind(owner);
@@ -34,6 +36,30 @@ public final class EngineRestockRegressionGameTests implements FabricGameTest {
         n.moveTo(p.getX() + 0.5, p.getY(), p.getZ() + 0.5, 0, 0);
         t.getLevel().addFreshEntity(n);
         return n;
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_torch_deficit", timeoutTicks = 100)
+    @SuppressWarnings("removal")
+    public void oneRestockUsesAvailableSurplusUntilThreshold(GameTestHelper test) {
+        var owner = test.makeMockServerPlayerInLevel();
+        var n = setup(test, owner);
+        n.engineLights = true;
+        n.backpack().setItem(0, new ItemStack(Items.COAL, 15));
+        n.backpack().setItem(1, new ItemStack(Items.STICK, 12));
+        n.backpack().setItem(2, new ItemStack(Items.TORCH, 8));
+        var seq = test.startSequence();
+        seq.thenIdle(4);
+        seq.thenExecute(() -> test.assertTrue(n.runEngine(owner, WorkNote.COMPLETE, c -> new Hold()), "Iniciar reposição"));
+        seq.thenIdle(16);
+        seq.thenExecute(() -> {
+            test.assertTrue(n.backpack().countItem(Items.TORCH) == 20 && n.backpack().countItem(Items.COAL) == 12
+                    && n.backpack().countItem(Items.STICK) == 9, "Só três receitas para o déficit de doze, tochas=" + n.backpack().countItem(Items.TORCH)
+                            + " carvão=" + n.backpack().countItem(Items.COAL) + " gravetos=" + n.backpack().countItem(Items.STICK));
+            test.assertTrue(n.trace.recent(test.getLevel().getGameTime()).stream()
+                    .filter(e -> e.contains("acao=inicio_reposicao_tochas")).count() == 1, "Uma tentativa por reposição");
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
     }
 
     @GameTest(template = "nilo_tests:grove", batch = "torch_atomic")
@@ -119,7 +145,9 @@ public final class EngineRestockRegressionGameTests implements FabricGameTest {
         seq.thenExecute(() -> {
             t.assertTrue(ref[0].getTaskRunner().getCurrentTaskChain() instanceof EngineOre,
                     "Minério deve vencer a disputa");
-            t.assertTrue(restock[0].getCurrentTask() != null && field(restock[0], "attemptsLeft").equals(8),
+            t.assertTrue(restock[0].getCurrentTask() == null && field(restock[0], "attemptsLeft").equals(8)
+                    && field(restock[0], "cooldown").equals(0) && n.backpack().countItem(Items.COAL) == 7
+                    && n.backpack().countItem(Items.TORCH) == 0,
                     "Uma proposta não executada não consome tentativa");
             n.engineLights = false;
         });

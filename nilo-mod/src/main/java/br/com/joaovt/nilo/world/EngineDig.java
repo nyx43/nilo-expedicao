@@ -1,5 +1,7 @@
 package br.com.joaovt.nilo.world;
 
+import static com.player2.playerengine.util.helpers.WorldHelper.supportsFeet;
+
 import com.player2.playerengine.tasks.base.Task;
 import java.util.UUID;
 import java.util.function.Predicate;
@@ -55,8 +57,8 @@ final class EngineDig extends Task {
             if (!level.isLoaded(pos) || level.isOutsideBuildHeight(pos)) return WorkNote.MISSING_LOAD;
             if (!level.getWorldBorder().isWithinBounds(pos)) return WorkNote.DENIED;
             if (fluidNearby(pos) || level.getBlockState(pos.above()).getBlock() instanceof FallingBlock
-                    || pos.equals(nilo.blockPosition().below())
-                    || pos.equals(owner.blockPosition().below())) return WorkNote.OBSTACLE;
+                    || supportsFeet(nilo, pos)
+                    || supportsFeet(owner, pos)) return WorkNote.OBSTACLE;
         }
         return WorkNote.COMPLETE;
     }
@@ -81,7 +83,7 @@ final class EngineDig extends Task {
         ServerPlayer owner = currentOwner();
         if (owner == null || !contains(pos) || !level.isLoaded(pos) || !TreeFelling.allowed(level, owner)
                 || !nilo.canControl(owner) || !level.mayInteract(owner, pos)
-                || pos.equals(nilo.blockPosition().below()) || pos.equals(owner.blockPosition().below())
+                || supportsFeet(nilo, pos) || supportsFeet(owner, pos)
                 || fluidNearby(pos) || level.getBlockState(pos.above()).getBlock() instanceof FallingBlock) return false;
         var state = level.getBlockState(pos);
         return !state.isAir() && !state.hasBlockEntity() && !(state.getBlock() instanceof GameMasterBlock)

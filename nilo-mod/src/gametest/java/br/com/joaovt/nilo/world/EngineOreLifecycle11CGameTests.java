@@ -96,6 +96,63 @@ public final class EngineOreLifecycle11CGameTests implements FabricGameTest {
         return (Integer) field(ore, "detoursLeft");
     }
 
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_11c_edge", timeoutTicks = 80)
+    @SuppressWarnings("removal")
+    public void digProtectsOverlappingFootprints(GameTestHelper t) {
+        var owner = t.makeMockServerPlayerInLevel();
+        var n = setup(t, owner);
+        var edge = t.absolutePos(new BlockPos(6, 0, 5));
+        var dig = new EngineDig(n, owner, edge, edge, false);
+        t.assertTrue(dig.check() == WorkNote.COMPLETE, "Piso livre antes da aproximação");
+        n.moveTo(edge.getX() - 0.12, edge.getY() + 1, edge.getZ() + 0.5, 0, 0);
+        t.assertTrue(!n.blockPosition().below().equals(edge) && dig.check() == WorkNote.OBSTACLE,
+                "Pé do Nilo na borda deve proteger as duas colunas");
+        n.moveTo(edge.getX() - 0.5, edge.getY() + 1, edge.getZ() + 0.5, 0, 0);
+        owner.moveTo(edge.getX() + 1.12, edge.getY() + 1, edge.getZ() + 0.5, 0, 0);
+        t.assertTrue(!owner.blockPosition().below().equals(edge) && dig.check() == WorkNote.OBSTACLE,
+                "O dono entrou na borda após o planejamento");
+        owner.moveTo(edge.getX() + 1.5, edge.getY() + 1, edge.getZ() + 0.5, 0, 0);
+        t.assertTrue(dig.check() == WorkNote.COMPLETE, "Afastar os dois libera a coluna");
+        t.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_11c_offbar_tool", timeoutTicks = 300)
+    @SuppressWarnings("removal")
+    public void collectsIronWithOnlyCapablePickOutsideHotbar(GameTestHelper t) {
+        var owner = t.makeMockServerPlayerInLevel();
+        var n = setup(t, owner);
+        n.enginePickaxeEconomy = true;
+        n.backpack().setItem(0, new ItemStack(Items.WOODEN_PICKAXE));
+        n.backpack().setItem(12, new ItemStack(Items.IRON_PICKAXE));
+        var ore = new BlockPos(6, 1, 5);
+        t.setBlock(ore, Blocks.IRON_ORE);
+        var seq = t.startSequence();
+        seq.thenIdle(3);
+        seq.thenExecute(() -> {
+            n.work(new EngineTask(owner, n, n.backpack(), who -> WorkNote.COMPLETE, c -> new Hold()));
+            var plan = new com.player2.playerengine.automaton.utils.ToolSet(n);
+            var state = Blocks.IRON_ORE.defaultBlockState();
+            double expected = plan.getStrVsBlock(state);
+            var bag = n.getLivingInventory();
+            var iron = bag.getItem(12);
+            t.assertTrue(iron.is(Items.IRON_PICKAXE), "Picareta de ferro no slot 12");
+            bag.setItem(12, ItemStack.EMPTY);
+            double woodOnly = new com.player2.playerengine.automaton.utils.ToolSet(n).getStrVsBlock(state);
+            bag.setItem(12, iron);
+            t.assertTrue(expected > woodOnly, "Planejamento usa a ferramenta disponível fora da barra");
+        });
+        seq.thenWaitUntil(() -> t.assertTrue(t.getBlockState(ore).isAir()
+                && n.backpack().countItem(Items.RAW_IRON) == 1, "Ferro coletado com a ferramenta válida"));
+        seq.thenExecute(() -> {
+            var bag = n.getLivingInventory();
+            t.assertTrue(bag.main.stream().anyMatch(i -> i.is(Items.IRON_PICKAXE) && i.getDamageValue() == 1)
+                    && bag.main.stream().anyMatch(i -> i.is(Items.WOODEN_PICKAXE) && i.getDamageValue() == 0),
+                    "Somente a picareta capaz de obter o drop deve se desgastar");
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_11c_c1_control", timeoutTicks = 260)
     @SuppressWarnings("removal")
     public void controlExposedIronOreMinedAndCollectedWithSingleDetourCharge(GameTestHelper t) {

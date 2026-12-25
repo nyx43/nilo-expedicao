@@ -553,6 +553,86 @@ public final class EngineIntegrityGameTests implements FabricGameTest {
         });
     }
 
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_scan_bounded", timeoutTicks = 900)
+    public void scannerPublishesBoundedIndependentResults(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        var rare = new BlockPos(15, 1, 5);
+        for (int x = 9; x <= 16; x++) for (int z = 1; z <= 10; z++) {
+            test.setBlock(x, 1, z, Blocks.DIAMOND_BLOCK);
+        }
+        test.setBlock(rare, Blocks.EMERALD_BLOCK);
+        var target = test.absolutePos(rare);
+        PlayerEngineController[] ref = new PlayerEngineController[1];
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, c -> {
+            ref[0] = c;
+            return new IdleLifecycleTask();
+        }), "Iniciar busca de região");
+        var seq = test.startSequence();
+        var results = new java.util.ArrayList<java.util.Map<?, ?>>();
+        seq.thenWaitUntil(() -> {
+            var scanner = ref[0].getBlockScanner();
+            var map = regionalSnapshot(scanner);
+            if (map.containsKey(Blocks.EMERALD_BLOCK)
+                    && (results.isEmpty() || results.getLast() != map)) results.add(map);
+            test.assertTrue(results.size() >= 2, "Aguardar publicação prioritária e final");
+        });
+        seq.thenExecute(() -> {
+            for (var map : results) {
+                test.assertTrue(map.values().stream().allMatch(v -> ((java.util.Set<?>) v).size() <= 40),
+                        "Nenhum tipo pode exceder 40 posições na publicação");
+                test.assertTrue(((java.util.Set<?>) map.get(Blocks.DIAMOND_BLOCK)).size() == 40,
+                        "Preservar os 40 candidatos comuns");
+            }
+            var scanner = ref[0].getBlockScanner();
+            test.assertTrue(scanner.getKnownLocations(Blocks.EMERALD_BLOCK).contains(target),
+                    "Descobrir bloco raro além do raio local");
+            test.setBlock(rare, Blocks.AIR);
+            test.assertFalse(scanner.getKnownLocations(Blocks.EMERALD_BLOCK).contains(target), "Consulta obsoleta");
+            scanner.reset();
+            test.assertTrue(regionalSnapshot(scanner).isEmpty() && !scanner.anyFound(Blocks.DIAMOND_BLOCK),
+                    "Limpar busca e resultados da geração anterior");
+            test.assertTrue(results.getFirst().containsKey(Blocks.EMERALD_BLOCK), "A cópia anterior é independente");
+            nilo.cancelOrder(owner);
+            scanner.tick();
+            test.assertTrue(regionalSnapshot(scanner).isEmpty(), "Controlador encerrado não publica");
+        });
+        seq.thenSucceed();
+    }
+
+    static java.util.Map<?, ?> regionalSnapshot(Object scanner) {
+        try {
+            var f = scanner.getClass().getDeclaredField("cachedScannedBlocks");
+            f.setAccessible(true);
+            return (java.util.Map<?, ?>) f.get(scanner);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_unload_order", timeoutTicks = 90)
+    public void unloadBeforeRemovalReasonReleasesOnlyThisMission(GameTestHelper test) {
+        floor(test);
+        var owner = player(test);
+        var nilo = companion(test, owner);
+        int baseline = countEventBusSubscribers();
+        var seq = test.startSequence();
+        for (int i = 0; i < 3; i++) {
+            seq.thenExecute(() -> test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, c -> new IdleLifecycleTask()),
+                    "Abrir missão antes de descarregar"));
+            seq.thenIdle(4);
+            seq.thenExecute(() -> {
+                test.assertTrue(nilo.getRemovalReason() == null && countEventBusSubscribers() > baseline, "Controle ativo");
+                nilo.onServerUnload(test.getLevel());
+                nilo.onServerUnload(test.getLevel());
+                test.assertTrue(!nilo.collecting() && countEventBusSubscribers() == baseline,
+                        "Encerramento idempotente sem ouvintes residuais");
+            });
+        }
+        seq.thenSucceed();
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_scanner_query", timeoutTicks = 120)
     public void scannerUsesRequestedOriginAndIgnoresRemovedBlocks(GameTestHelper test) {
         floor(test);

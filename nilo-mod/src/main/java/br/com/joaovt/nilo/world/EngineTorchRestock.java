@@ -12,7 +12,7 @@ import net.minecraft.tags.BlockTags;
 import net.minecraft.tags.ItemTags;
 import net.minecraft.world.item.Items;
 
-/** Reposição limitada de um lote de 4 tochas quando abaixo de 20 e há insumos próximos. */
+/** Decide a reposição pela receita ativa. Só a cadeia vencedora coleta ou fabrica. */
 final class EngineTorchRestock extends SingleTaskChain {
     private static final int SEARCH_RADIUS = 16;
     private static final int MAX_RESTOCK_TICKS = 1600;
@@ -28,53 +28,70 @@ final class EngineTorchRestock extends SingleTaskChain {
         this.nilo = nilo;
     }
 
-    void owner(ServerPlayer owner) { this.owner = owner; }
+    private record Plan(int reserve, int targetCoal, int torches, int coal) {}
+    private Plan proposed;
+
+    void prepareTick(ServerPlayer owner) {
+        this.owner = owner;
+        proposed = null;
+        if (mainTask != null && (mainTask.isFinished() || mainTask.stopped() || !eligible())) {
+            onTaskFinish(controller);
+        }
+    }
 
     @Override public boolean isActive() { return true; }
 
+    private boolean eligible() {
+        if (!nilo.engineLights || owner == null || !nilo.canControl(owner)
+                || !controller.getUserTaskChain().isActive() || nilo.getHealth() <= 10
+                || nilo.getHungerManager().getFoodLevel() <= 12 || nilo.isInWaterOrBubble()
+                || nilo.isInLava() || nilo.isOnFire() || nilo.isInWall()) return false;
+        var current = controller.getUserTaskChain().getCurrentTask();
+        return !(current != null && current.thisOrChildSatisfies(t -> t instanceof SmeltInFurnaceTask))
+                && controller.getEntityTracker().getHostiles().stream().noneMatch(mob -> mob.distanceToSqr(nilo) < 64);
+    }
+
     @Override
     public float getPriority() {
-        var current = controller.getUserTaskChain().getCurrentTask();
-        boolean smelting = current != null && current.thisOrChildSatisfies(t -> t instanceof SmeltInFurnaceTask);
-        if (!nilo.engineLights || owner == null || !nilo.canControl(owner)
-                || !controller.getUserTaskChain().isActive() || smelting
-                || nilo.getHealth() <= 10 || nilo.getHungerManager().getFoodLevel() <= 12
-                || nilo.isInWaterOrBubble() || nilo.isInLava() || nilo.isOnFire() || nilo.isInWall()
-                || controller.getEntityTracker().getHostiles().stream().anyMatch(mob -> mob.distanceToSqr(nilo) < 64)) {
-            if (mainTask != null) onTaskFinish(controller);
-            return Float.NEGATIVE_INFINITY;
-        }
-        if (mainTask != null && !mainTask.isFinished() && !mainTask.stopped()) {
-            return 50.5F;
-        }
-        if (mainTask != null) onTaskFinish(controller);
-
-        int tick = nilo.tickCount;
+        proposed = null;
+        if (!eligible()) return Float.NEGATIVE_INFINITY;
+        if (mainTask != null) return 50.5F;
         var bag = nilo.getLivingInventory();
-        if (attemptsLeft == 0 || tick < cooldown || !nilo.onGround()
-                || EngineLights.countTorches(bag) >= EngineLights.RESTOCK_THRESHOLD
-                || !(nilo.level() instanceof ServerLevel level)
+        int torches = EngineLights.countTorches(bag);
+        if (attemptsLeft == 0 || nilo.tickCount < cooldown || !nilo.onGround()
+                || torches >= EngineLights.RESTOCK_THRESHOLD || !(nilo.level() instanceof ServerLevel level)
                 || !TreeFelling.allowed(level, owner)
-                || !controller.getBaritone().getPathingBehavior().isSafeToCancel()) {
-            return Float.NEGATIVE_INFINITY;
-        }
-        cooldown = tick + RESTOCK_COOLDOWN;
+                || !controller.getBaritone().getPathingBehavior().isSafeToCancel()) return Float.NEGATIVE_INFINITY;
 
-        int initialCoal = EngineLights.countPlain(bag, Items.COAL);
-        int initialCharcoal = EngineLights.countPlain(bag, Items.CHARCOAL);
-        boolean hasSurplusFuel = initialCharcoal > 0 || initialCoal > EngineLights.SMELT_COAL_RESERVE;
+        int coal = EngineLights.countPlain(bag, Items.COAL);
+        int reserve = Math.min(coal, EngineLights.SMELT_COAL_RESERVE);
+        int charcoal = EngineLights.countPlain(bag, Items.CHARCOAL);
+        int charcoalYield = charcoal > 0 ? EngineLights.recipeYield(level, Items.CHARCOAL) : 0;
+        int yield = EngineLights.recipeYield(level, Items.COAL);
+        boolean hasFuel = charcoalYield > 0 || coal > reserve && yield > 0;
         boolean hasSticks = EngineLights.countPlain(bag, Items.STICK) >= 1
                 || EngineLights.countPlainPlanks(bag) >= 2
-                || bag.main.stream().anyMatch(stack -> !stack.isEmpty() && stack.is(ItemTags.LOGS) && BackpackCrafting.plain(stack));
-        if (!hasNearbyInputs(level, nilo.blockPosition(), !hasSurplusFuel, !hasSticks)) {
+                || bag.main.stream().anyMatch(stack -> stack.is(ItemTags.LOGS) && BackpackCrafting.plain(stack));
+        if ((!hasFuel && yield == 0) || !hasNearbyInputs(level, nilo.blockPosition(), !hasFuel, !hasSticks)) {
+            // Intervalo apenas para pesquisa negativa, sem instalar uma tarefa que ainda não venceu.
+            cooldown = nilo.tickCount + RESTOCK_COOLDOWN;
             return Float.NEGATIVE_INFINITY;
         }
-
-        int coalReserve = Math.min(initialCoal, EngineLights.SMELT_COAL_RESERVE);
-        int targetCoal = initialCoal > 0 ? initialCoal + 1 : 1;
-        int torchesBefore = EngineLights.countTorches(bag);
-        setTask(new TorchRestockTask(nilo, nilo.blockPosition().immutable(), coalReserve, targetCoal, torchesBefore, initialCoal));
+        int missing = Math.max(0, EngineLights.RESTOCK_THRESHOLD - torches - charcoal * charcoalYield);
+        int needed = yield == 0 ? 0 : Math.ceilDiv(missing, yield);
+        proposed = new Plan(reserve, reserve + needed, torches, coal);
         return 50.5F;
+    }
+
+    @Override protected void onTick() {
+        if (mainTask == null) {
+            if (proposed == null || !eligible() || !nilo.onGround()
+                    || !(nilo.level() instanceof ServerLevel level) || !TreeFelling.allowed(level, owner)) return;
+            setTask(new TorchRestockTask(nilo, nilo.blockPosition().immutable(), proposed.reserve(),
+                    proposed.targetCoal(), proposed.torches(), proposed.coal()));
+            proposed = null;
+        }
+        super.onTick();
     }
 
     private static boolean hasNearbyInputs(ServerLevel level, BlockPos origin, boolean needFuel, boolean needSticks) {
@@ -166,6 +183,13 @@ final class EngineTorchRestock extends SingleTaskChain {
                 return null;
             }
             if (EngineLights.craftBatchFromSurplus(level, bag, coalReserve, false, nilo, "EngineTorchRestock")) {
+                // Recalcular o saldo a cada tick e sair assim que não houver excedente.
+                done = EngineLights.countTorches(bag) >= EngineLights.RESTOCK_THRESHOLD
+                        || (EngineLights.countPlain(bag, Items.COAL) <= coalReserve
+                            && EngineLights.countPlain(bag, Items.CHARCOAL) == 0);
+                return null;
+            }
+            if (EngineLights.countTorches(bag) > torchesBefore) {
                 done = true;
                 return null;
             }
@@ -173,7 +197,7 @@ final class EngineTorchRestock extends SingleTaskChain {
                 setDebugState("Coletando graveto para tochas");
                 return TaskCatalogue.getItemTask(Items.STICK, 1);
             }
-            if (EngineLights.countPlain(bag, Items.COAL) <= coalReserve) {
+            if (targetCoal > coalReserve && EngineLights.countPlain(bag, Items.COAL) <= coalReserve) {
                 setDebugState("Coletando carvão para lote de tochas");
                 return TaskCatalogue.getItemTask(Items.COAL, Math.max(targetCoal, coalReserve + 1));
             }

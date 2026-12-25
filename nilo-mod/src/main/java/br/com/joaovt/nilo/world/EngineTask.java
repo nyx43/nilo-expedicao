@@ -1,5 +1,7 @@
 package br.com.joaovt.nilo.world;
 
+import static com.player2.playerengine.util.helpers.WorldHelper.supportsFeet;
+
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -18,6 +20,7 @@ import com.player2.playerengine.automaton.api.utils.BetterBlockPos;
 import com.player2.playerengine.chains.FoodChain;
 import com.player2.playerengine.chains.MLGBucketFallChain;
 import com.player2.playerengine.chains.MobDefenseChain;
+import com.player2.playerengine.tasks.movement.RunAwayFromHostilesTask;
 import com.player2.playerengine.chains.WorldSurvivalChain;
 import com.player2.playerengine.player2api.Character;
 import com.player2.playerengine.tasks.ResourceTask;
@@ -192,6 +195,11 @@ final class EngineTask implements CompanionTask {
         if (state.getBlock() instanceof GameMasterBlock || state.getDestroySpeed(level, pos) < 0.0F) {
             return recordBreakDeny(pos, "indestrutivel");
         }
+        // O planejador pode conservar uma rota de outra tarefa. A última guarda pertence ao servidor.
+        if (controller.getTaskRunner().getCurrentTaskChain() instanceof MobDefenseChain defense
+                && defense.getCurrentTask() instanceof RunAwayFromHostilesTask) {
+            return recordBreakDeny(pos, "fuga_sem_escavacao");
+        }
         String supportReason = checkRemoveSupport(level, pos);
         if (supportReason != null) return recordBreakDeny(pos, supportReason);
         if (!nilo.breakHooks.allowed(level, actor, pos, state)) return recordBreakDeny(pos, "break_hook");
@@ -225,13 +233,9 @@ final class EngineTask implements CompanionTask {
     }
 
     private String checkRemoveSupport(ServerLevel level, BlockPos pos) {
-        if (autonomous() && pos.getY() == nilo.getBlockY() - 1) {
-            var box = nilo.getBoundingBox();
-            if (box.maxX > pos.getX() && box.minX < pos.getX() + 1
-                    && box.maxZ > pos.getZ() && box.minZ < pos.getZ() + 1) return "apoio_proprio";
-        }
+        if (autonomous() && supportsFeet(nilo, pos)) return "apoio_proprio";
         for (var player : level.players()) {
-            if (player.isAlive() && !player.isSpectator() && player.blockPosition().below().equals(pos)) return "apoio_jogador";
+            if (player.isAlive() && !player.isSpectator() && supportsFeet(player, pos)) return "apoio_jogador";
         }
         return null;
     }
@@ -922,13 +926,12 @@ final class EngineTask implements CompanionTask {
         nilo.getInteractionManager().update();
         if (!nilo.workingOn(this)) return;
         ore.prepareTick(permissions);
-        torchRestock.owner(permissions);
+        torchRestock.prepareTick(permissions);
         controller.serverTick();
         if (stopping || !nilo.workingOn(this) || !nilo.isAlive()) return;
-        var currentUserTask = controller.getUserTaskChain().getCurrentTask();
-        boolean smelting = currentUserTask != null && currentUserTask.thisOrChildSatisfies(
-                task -> task instanceof com.player2.playerengine.tasks.container.SmeltInFurnaceTask);
-        lights.tick(permissions, engineBag, smelting);
+        var path = controller.getBaritone().getPathingBehavior().getCurrent();
+        lights.tick(permissions, engineBag, path instanceof com.player2.playerengine.automaton.pathing.path.PathExecutor executor
+                ? executor.toPlace() : java.util.Set.of());
         if (stopping || !nilo.workingOn(this) || !nilo.isAlive()) return;
         recordPhaseIfChanged();
         copyEngineToBag();

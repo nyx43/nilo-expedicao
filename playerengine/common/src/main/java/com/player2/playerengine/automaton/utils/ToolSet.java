@@ -240,7 +240,7 @@ public class ToolSet {
    }
 
    private double getBestDestructionTime(Block b) {
-      ItemStack stack = ((IInventoryProvider)this.player).getLivingInventory().getItem(this.getBestSlot(b, false, true));
+      ItemStack stack = ((IInventoryProvider)this.player).getLivingInventory().getItem(this.getBestSlotInInventory(b, false, true, false));
       return calculateSpeedVsBlock(stack, b.defaultBlockState()) * this.avoidanceMultiplier(b);
    }
 

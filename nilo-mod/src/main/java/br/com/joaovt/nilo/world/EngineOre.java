@@ -50,6 +50,8 @@ final class EngineOre extends SingleTaskChain {
     private int detoursLeft = 12;
 
     private int nextRejectSummaryTick;
+    private String rejectionSample;
+    private boolean sampledIron;
     private int rejBelowFeet;
     private int rejDistance;
     private int rejNoTool;
@@ -206,15 +208,15 @@ final class EngineOre extends SingleTaskChain {
         Item drop = material(state);
         if (drop == null) return null;
         if (pos.getY() < at.getY()) {
-            if (!quiet) { rejBelowFeet++; sawAnyReject = true; }
+            if (!quiet) { rejBelowFeet++; sampleRejection(pos, drop, "altura_abaixo"); }
             return null;
         }
         if (Vec3.atCenterOf(pos).distanceToSqr(nilo.position()) > 6.25) {
-            if (!quiet) { rejDistance++; sawAnyReject = true; }
+            if (!quiet) { rejDistance++; sampleRejection(pos, drop, "distancia"); }
             return null;
         }
         if (!level.mayInteract(owner, pos)) {
-            if (!quiet) { rejPermission++; sawAnyReject = true; }
+            if (!quiet) { rejPermission++; sampleRejection(pos, drop, "permissao"); }
             return null;
         }
         var inventory = nilo.getLivingInventory();
@@ -224,25 +226,25 @@ final class EngineOre extends SingleTaskChain {
                 stack -> ItemStack.isSameItemSameComponents(stack, sample)
                         && stack.getCount() < stack.getMaxStackSize());
         if (!room) {
-            if (!quiet) { rejNoRoom++; sawAnyReject = true; }
+            if (!quiet) { rejNoRoom++; sampleRejection(pos, drop, "sem_espaco"); }
             return null;
         }
         if (stock >= reserve(drop)) {
-            if (!quiet) { rejReserve++; sawAnyReject = true; }
+            if (!quiet) { rejReserve++; sampleRejection(pos, drop, "reserva_cheia"); }
             return null;
         }
         if (inventory.main.stream().noneMatch(stack -> stack.isCorrectToolForDrops(state))) {
-            if (!quiet) { rejNoTool++; sawAnyReject = true; }
+            if (!quiet) { rejNoTool++; sampleRejection(pos, drop, "sem_ferramenta"); }
             return null;
         }
         var hit = level.clip(new ClipContext(nilo.getEyePosition(), Vec3.atCenterOf(pos),
                 ClipContext.Block.COLLIDER, ClipContext.Fluid.ANY, nilo));
         if (hit.getType() != HitResult.Type.BLOCK || !hit.getBlockPos().equals(pos)) {
-            if (!quiet) { rejNoSight++; sawAnyReject = true; }
+            if (!quiet) { rejNoSight++; sampleRejection(pos, drop, "sem_visao"); }
             return null;
         }
         if (!nilo.breakHooks.allowed(level, owner, pos, state)) {
-            if (!quiet) { rejPermission++; sawAnyReject = true; }
+            if (!quiet) { rejPermission++; sampleRejection(pos, drop, "permissao"); }
             return null;
         }
         return drop;
@@ -272,7 +274,8 @@ final class EngineOre extends SingleTaskChain {
             var mine = new EngineDig(nilo, owner, target, target, true);
             if (mine.check() != WorkNote.COMPLETE) {
                 rejCheckFailed++;
-                sawAnyReject = true;
+                sampleRejection(target, expectedDrop, "seguranca");
+                scanCooldown = tick + SCAN_COOLDOWN_TICKS;
                 return;
             }
             activePos = target.immutable();
@@ -379,10 +382,22 @@ final class EngineOre extends SingleTaskChain {
         }
     }
 
+    // Uma amostra por janela, priorizando o ferro. O iterador da busca reutiliza a posição.
+    private void sampleRejection(BlockPos pos, Item drop, String reason) {
+        sawAnyReject = true;
+        if (rejectionSample != null && (sampledIron || drop != Items.RAW_IRON)) return;
+        sampledIron = drop == Items.RAW_IRON;
+        rejectionSample = " exemplo=(" + pos.toShortString() + ") item="
+                + net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(drop) + " motivo=" + reason;
+    }
+
     private void flushRejectSummary(int tick) {
         if (!sawAnyReject || tick < nextRejectSummaryTick) return;
         nextRejectSummaryTick = tick + 200;
         StringBuilder sb = new StringBuilder("origem=EngineOre");
+        if (rejectionSample != null) sb.append(rejectionSample);
+        rejectionSample = null;
+        sampledIron = false;
         if (rejBelowFeet > 0) sb.append(" altura_abaixo=").append(rejBelowFeet);
         if (rejDistance > 0) sb.append(" distancia=").append(rejDistance);
         if (rejNoTool > 0) sb.append(" sem_ferramenta=").append(rejNoTool);
