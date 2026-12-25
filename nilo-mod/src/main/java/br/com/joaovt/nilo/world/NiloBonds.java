@@ -99,6 +99,11 @@ public final class NiloBonds extends SavedData {
         return bond == null ? null : bond.location();
     }
 
+    static UUID lastEntityId(ServerPlayer player) {
+        var bond = of(player.server).owners.get(player.getUUID());
+        return bond == null ? null : bond.entity();
+    }
+
     static NiloEntity companionOf(ServerPlayer player) {
         Bond bond = of(player.server).owners.get(player.getUUID());
         return bond == null ? null : loaded(player, bond);

@@ -39,7 +39,7 @@ def pedido(texto, item):
 def materializar(root, base, item, destino):
     originais = {}
     for arq in item["ler"] + item["editar"]:
-        dados = subprocess.check_output(["git", "show", base + ":" + arq], cwd=root)
+        dados = subprocess.check_output(["git", "show", base + ":./" + arq], cwd=root)
         dados.decode("utf-8")
         arquivo = destino / arq
         arquivo.parent.mkdir(parents=True, exist_ok=True)
@@ -98,7 +98,9 @@ def validar(root, quadro, nomes, base, testar):
     with tempfile.TemporaryDirectory(prefix="nilo-revisao-") as tmp:
         def rodar(*args, **kw):
             return subprocess.run(args, cwd=tmp, check=True, **kw)
-        rodar("git", "clone", "-q", "--no-local", "--no-checkout", str(root), ".")
+        repo = Path(subprocess.check_output(["git", "rev-parse", "--show-toplevel"], cwd=root, text=True).strip())
+        modulo = root.relative_to(repo)
+        rodar("git", "clone", "-q", "--no-local", "--no-checkout", str(repo), ".")
         rodar("git", "checkout", "-q", "--detach", base)
         hashes = {}
         for nome in nomes:
@@ -107,9 +109,13 @@ def validar(root, quadro, nomes, base, testar):
             meta = json.loads((quadro / nome / "estado.json").read_text())
             if meta["patch"] != hashes[nome]:
                 raise ValueError(f"Patch de {nome} alterado após a entrega.")
-            rodar("git", "apply", "--index", "--whitespace=error", "-", input=patch)
+            prefixo = [] if modulo == Path(".") else ["--directory=" + str(modulo)]
+            rodar("git", "apply", "--index", "--whitespace=error", *prefixo, "-", input=patch)
         rodar("git", "diff", "--cached", "--check")
         rodar("git", "--no-pager", "diff", "--cached", "--stat" if testar else "--patch")
         if testar:
-            rodar("./nilo", "testar", timeout=1200)
+            motor = Path(tmp) / "playerengine"
+            if modulo == Path("nilo-mod") and motor.is_dir():
+                subprocess.run(["./gradlew", ":fabric:remapJar"], cwd=motor, check=True, timeout=1200)
+            subprocess.run(["./nilo", "testar"], cwd=Path(tmp) / modulo, check=True, timeout=1200)
             return json.dumps(dict(base=base, patches=hashes, testes="passaram"), indent=2)

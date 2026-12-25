@@ -70,6 +70,15 @@ def ler_tarefa(rodada, nome):
     texto = arquivo.read_text().strip()
     if not 1 <= len(texto) <= 4000:
         raise ValueError("Forneça uma tarefa de 1 a 4.000 caracteres.")
+    # Cada rodada preserva o contexto que entrou no hash da proposta.
+    direcao = pasta / "direcao.md"
+    if direcao.is_symlink():
+        raise ValueError("Direção de rodada inválida.")
+    if direcao.is_file():
+        resumo = direcao.read_text(encoding="utf-8").strip()
+        if not 1 <= len(resumo) <= 1200:
+            raise ValueError("O resumo de direção deve ter até 1.200 caracteres.")
+        texto = resumo + "\n\nPedido da rodada\n" + texto
     return modelo, segundos, INSTRUCAO + texto
 
 
@@ -89,12 +98,13 @@ def consultar(args, limite, pasta, destino=None, env=None):
         env = dict(os.environ if env is None else env, PWD=str(local))
         for chave in ("OLDPWD", "INIT_CWD", "GIT_DIR", "GIT_WORK_TREE"):
             env.pop(chave, None)
-        if local.is_relative_to(ROOT):
+        projeto = Path(git("rev-parse", "--show-toplevel"))
+        if local.is_relative_to(projeto):
             raise ValueError("Escolha uma pasta temporária fora do projeto.")
         if not shutil.which("bwrap"):
             raise ValueError("Instale Bubblewrap para ocultar o projeto dos editores.")
         isolado = ["bwrap", "--die-with-parent", "--unshare-pid", "--bind", "/", "/",
-                   "--dev", "/dev", "--proc", "/proc", "--tmpfs", str(ROOT), "--remount-ro", str(ROOT),
+                   "--dev", "/dev", "--proc", "/proc", "--tmpfs", str(projeto), "--remount-ro", str(projeto),
                    "--chdir", str(local), "--", *args]
         proc = subprocess.Popen(isolado, cwd=local, env=env, stdin=subprocess.DEVNULL, stdout=out,
                                 stderr=err, start_new_session=True)
@@ -120,6 +130,7 @@ def nova(rodada):
     pasta = BASE / "rodadas" / rodada
     pasta.mkdir()
     shutil.copyfile(BASE / "padrao.json", pasta / "modelos.json")
+    shutil.copyfile(BASE / "direcao.md", pasta / "direcao.md")
     for nome in (*AGENTES, "codex"):
         (pasta / (nome + ".md")).touch()
     print("Preencha os pedidos em", pasta)
@@ -236,7 +247,8 @@ def main():
     p.add_argument("rodada", nargs="?")
     p.add_argument("agente", choices=AGENTES + ("ambos",), default="ambos", nargs="?")
     op = p.parse_args()
-    if (ROOT / ".git").is_file():
+    raiz_git = ROOT if (ROOT / ".git").exists() else ROOT.parent
+    if (raiz_git / ".git").is_file():
         p.error("Abra o painel na pasta principal do Nilo para usar o quadro compartilhado.")
     if op.acao == "preparar":
         preparar()
@@ -278,7 +290,7 @@ def main():
             p.error("Use main com src limpo para editar ou validar.")
         for nome in nomes:
             for arq in plano[nome]["editar"] + plano[nome]["ler"]:
-                git("cat-file", "-e", base + ":" + arq)
+                git("cat-file", "-e", base + ":./" + arq)
             estado = quadro / nome / "estado.json"
             if estado.exists() or op.acao != "editar":
                 meta = json.loads(estado.read_text())

@@ -1,5 +1,7 @@
 # Equipe do Nilo · Fabric 1.21.1
 
+**Integração atual.** Execute o painel em nilo-mod. Leia [a direção](../docs/RUMO-A-1.0.md). Ao criar uma rodada, o painel copia direcao.md para a pasta dela e inclui esse texto tanto em consultas quanto em edições. O limite do resumo é 1.200 caracteres, além dos 4.000 do pedido de cada editor. Rodadas antigas sem resumo conservam o pedido original. O painel de edição opera em src/ do mod. O coordenador trata mudanças no fork e valida a integração.
+
 O Codex coordena, integra e valida o mod. O OpenCode e o Antigravity podem consultar ou editar em paralelo. Comece por `CONTEXTO.md`, `git status -sb` e `./nilo equipe` na raiz da cópia principal. Em 23/12/2026 as rodadas 01 a 12, incluindo os complementos 03b e 12b, estão encerradas. Leia o resultado de cada rodada em `equipe/rodadas/<id>/resultado.md`. Confira os identificadores já usados com `./nilo equipe` antes de abrir uma rodada.
 
 Use o [guia de modelos e avaliação](MODELOS.md) para escolher o agente e registrar o resultado. A integração de IA dentro do Minecraft começa com Helium Low como candidato configurável. A escolha de quem desenvolve segue o quadro da equipe.

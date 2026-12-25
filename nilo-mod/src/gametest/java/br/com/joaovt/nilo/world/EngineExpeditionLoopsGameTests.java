@@ -21,6 +21,8 @@ import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.effect.MobEffectInstance;
+import net.minecraft.world.effect.MobEffects;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.ExperienceOrb;
 import net.minecraft.world.entity.animal.Cow;
@@ -32,7 +34,7 @@ import net.minecraft.world.level.block.Blocks;
 
 /** Testes de regressão para loops de fornalha, bancada, encantamento, diamantes, tochas e economia de picaretas. */
 public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_loop_furnace_iron", timeoutTicks = 1200)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_loop_furnace_iron", timeoutTicks = 1200)
     public void leavesFurnaceToMineIronAndReturnsToFinishSmelting(GameTestHelper test) {
         floor(test, 22, 13);
         var owner = player(test);
@@ -71,7 +73,7 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         });
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_loop_local_table", timeoutTicks = 900)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_loop_local_table", timeoutTicks = 900)
     public void craftInTableUsesNewlyPlacedLocalTableInsteadOfDistantOne(GameTestHelper test) {
         floor(test, 24, 13);
         var owner = player(test);
@@ -106,7 +108,7 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         });
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_loop_enchant_remote", timeoutTicks = 2400)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_loop_enchant_remote", timeoutTicks = 2400)
     public void enchantDiamondKitLeavesTableToReplenishLapisAndXpThenEnchantsAllNine(GameTestHelper test) {
         floor(test, 22, 13);
         var owner = player(test);
@@ -165,6 +167,12 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
             test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
                     "Status COMPLETE: " + nilo.orders.note);
             test.assertTrue(nilo.blockPosition().distSqr(absTable) <= 9, "Voltou à mesa para encantar");
+            // O veio ultrapassa os 13 blocos da estrutura. O próximo lote pode
+            // preferir este carvão ao seu próprio veio menor, mesmo após a limpeza do GameTest.
+            for (BlockPos pos : BlockPos.betweenClosed(15, 1, 3, 16, 2, 7)) {
+                var state = test.getBlockState(pos);
+                if (state.is(Blocks.COAL_ORE) || state.is(Blocks.LAPIS_ORE)) test.setBlock(pos, Blocks.AIR);
+            }
             test.assertTrue(peakXp[0] > 15 && currentXp < peakXp[0],
                     "XP real ganho e consumido: peak=" + peakXp[0] + " final=" + currentXp);
         });
@@ -233,7 +241,7 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         });
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_torches_empty_bag", timeoutTicks = 2400)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_torches_empty_bag", timeoutTicks = 2400)
     public void torchesRestockFromEmptyBackpackAndLightDarkStretch(GameTestHelper test) {
         darkTunnel(test);
         var owner = player(test);
@@ -255,6 +263,7 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         sequence.thenWaitUntil(() -> {
             test.assertTrue(!nilo.collecting() && nilo.orders.note == WorkNote.COMPLETE,
                     "Retomar e concluir tarefa principal: " + nilo.orders.note + " status=" + nilo.engineStatus());
+        }).thenExecute(() -> {
             int placed = 0;
             for (int x = 6; x <= 17; x++) {
                 for (int y = 1; y <= 3; y++) {
@@ -264,10 +273,11 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
                     }
                 }
             }
-            test.assertTrue(placed >= 1, "Tocha fabricada e colocada no trecho escuro: " + placed
-                    + ", reserva=" + nilo.backpack().countItem(Items.TORCH)
-                    + ", carvão=" + nilo.backpack().countItem(Items.COAL)
-                    + ", histórico=" + nilo.engineHistory());
+            assertShort(test, placed >= 1, nilo,
+                    "Tocha fabricada e colocada no trecho escuro: " + placed
+                            + ", reserva=" + nilo.backpack().countItem(Items.TORCH)
+                            + ", carvão=" + nilo.backpack().countItem(Items.COAL)
+                            + ", " + nilo.trace.shortSummary(test.getLevel().getGameTime()));
         }).thenSucceed();
     }
 
@@ -341,17 +351,17 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         test.succeed();
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_pickaxe_spares_economy_on", timeoutTicks = 600)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_pickaxe_spares_economy_on", timeoutTicks = 600)
     public void sparePickaxeWorksWithoutDistantTableEconomyOn(GameTestHelper test) {
         verifySparePickaxe(test, true);
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_pickaxe_spares_economy_off", timeoutTicks = 600)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_pickaxe_spares_economy_off", timeoutTicks = 600)
     public void sparePickaxeWorksWithoutDistantTableEconomyOff(GameTestHelper test) {
         verifySparePickaxe(test, false);
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_unreachable_vein", timeoutTicks = 900)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_unreachable_vein", timeoutTicks = 900)
     public void abandonsUnreachableMultiBlockVeinAndMinesReachableOre(GameTestHelper test) {
         floor(test, 18, 13);
         var owner = player(test);
@@ -517,6 +527,65 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         });
     }
 
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_trace_control", timeoutTicks = 600)
+    public void returnsToDistantTableWithFourteenDiamonds(GameTestHelper test) {
+        verifyDistantChestplate(test, false);
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_trace_pause", timeoutTicks = 600)
+    public void tracesDamageAndResumesDistantChestplate(GameTestHelper test) {
+        verifyDistantChestplate(test, true);
+    }
+
+    private void verifyDistantChestplate(GameTestHelper test, boolean interrupt) {
+        floor(test, 20, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 3, 1, 5);
+        test.setBlock(14, 1, 5, Blocks.CRAFTING_TABLE);
+        var bag = nilo.backpack();
+        bag.setItem(0, new ItemStack(Items.DIAMOND_PICKAXE));
+        bag.setItem(1, new ItemStack(Items.DIAMOND, 14));
+        bag.setItem(2, new ItemStack(Items.BIRCH_PLANKS));
+        var engine = new EngineTask(nilo, bag, AutonomousGather.enchantedKit(nilo), 0);
+        nilo.work(engine);
+        var seq = test.startSequence();
+        seq.thenWaitUntil(() -> test.assertTrue(nilo.trace.recent(test.getLevel().getGameTime()).stream()
+                .anyMatch(line -> line.contains("diamond_chestplate")), "Registro da decisão de fabricar peitoral"));
+        if (interrupt) {
+            seq.thenExecute(() -> {
+                nilo.addEffect(new MobEffectInstance(MobEffects.MOVEMENT_SLOWDOWN, 80));
+                nilo.hurt(nilo.damageSources().magic(), 2);
+                nilo.pauseForNeedFood(engine);
+                test.assertTrue(nilo.hasPausedAutonomous(), "Missão preservada");
+            });
+        }
+        seq.thenWaitUntil(() -> {
+            test.assertTrue(nilo.getLivingInventory().armor.stream().anyMatch(s -> s.is(Items.DIAMOND_CHESTPLATE)),
+                    "Aguardar peitoral na bancada distante " + nilo.engineStatus());
+            test.assertTrue(bag.countItem(Items.DIAMOND) == 6, "Descontar exatamente oito diamantes");
+            var history = nilo.trace.recent(test.getLevel().getGameTime());
+            if (interrupt) {
+                assertShort(test, history.stream().anyMatch(e -> e.contains("dano=magic") && e.contains("slowness")),
+                        nilo, "Dano e lentidão registrados: " + nilo.trace.shortSummary(test.getLevel().getGameTime()));
+                assertShort(test, history.stream().anyMatch(e -> e.contains("retomada")),
+                        nilo, "Mesma missão retomada: " + nilo.trace.shortSummary(test.getLevel().getGameTime()));
+            }
+            test.assertTrue(command(owner, "motor diagnostico") == 1, "Diagnóstico pelo comando do dono");
+        });
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_trace_limit", timeoutTicks = 40)
+    public void limitsAndExpiresDiagnosticHistory(GameTestHelper test) {
+        var nilo = companion(test, player(test), 5, 1, 5);
+        long now = test.getLevel().getGameTime();
+        for (int i = 0; i < 110; i++) nilo.trace.event(nilo, "evento-" + i);
+        var history = nilo.trace.recent(now);
+        test.assertTrue(history.size() == 96 && history.getFirst().contains("evento-14 "), "Descartar os mais antigos");
+        test.assertTrue(nilo.trace.recent(now + 1200).isEmpty(), "Expirar amostras antigas");
+        test.succeed();
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_need_food_resume", timeoutTicks = 240)
     public void resumesAutonomousMissionAfterNeedFoodWhenCowsAppear(GameTestHelper test) {
         floor(test, 13, 13);
@@ -543,8 +612,8 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         seq.thenWaitUntil(() -> {
             test.assertTrue(nilo.collecting() && !nilo.hasPausedAutonomous(),
                     "Retomou missão autônoma automaticamente ao surgirem vacas: note=" + nilo.orders.note);
-            test.assertTrue(nilo.engineHistory().stream().anyMatch(h -> h.contains("retomando")),
-                    "Histórico registrou retomada: " + nilo.engineHistory());
+            assertShort(test, nilo.engineHistory().stream().anyMatch(h -> h.contains("retomando")),
+                    nilo, "Histórico registrou retomada (size=" + nilo.engineHistory().size() + ")");
         });
         seq.thenSucceed();
     }
@@ -651,7 +720,7 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
         });
     }
 
-    @GameTest(template = "nilo_tests:grove", batch = "nilo_deep_staircase_diamond", timeoutTicks = 1200)
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_deep_staircase_diamond", timeoutTicks = 1200)
     public void descendsThroughSolidStoneToDeepDiamondOreWithDiggingDownDisabled(GameTestHelper test) {
         for (int x = 0; x < 14; x++) {
             for (int z = 0; z < 13; z++) {
@@ -776,5 +845,12 @@ public final class EngineExpeditionLoopsGameTests implements FabricGameTest {
 
     private static String coords(BlockPos pos) {
         return pos.getX() + " " + pos.getY() + " " + pos.getZ();
+    }
+
+    static void assertShort(GameTestHelper test, boolean condition, NiloEntity nilo, String message) {
+        if (!condition && nilo != null) {
+            nilo.trace.dump(nilo, "falha-teste");
+        }
+        test.assertTrue(condition, MissionTrace.truncate(message, 300));
     }
 }

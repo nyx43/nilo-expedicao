@@ -1,5 +1,7 @@
 # Trabalhar no Nilo
 
+A direção aprovada e os critérios da versão jogável estão em [Rumo à 1.0](docs/RUMO-A-1.0.md). Atualize também equipe/direcao.md ao mudar prioridades para as próximas rodadas. Preserve o resumo congelado de rodadas já enviadas.
+
 Comece por [CONTEXTO.md](CONTEXTO.md) e pelo estado de `./nilo equipe` na cópia principal. Confira o branch, o commit e as mudanças locais antes de editar. Preserve trabalho de outras pessoas. Leia [equipe/README.md](equipe/README.md) antes de coordenar editores externos. Antes de escolher um modelo ou nível, consulte [equipe/MODELOS.md](equipe/MODELOS.md#escolher-com-base-nos-resultados) e os resultados da tarefa mais parecida. Registre o motivo da escolha e, ao fechar a rodada, anote a validação e o retrabalho no resultado. Registre o ponto de retomada ao mudar de etapa, antes de uma pausa e após testar ou integrar. Não inclua senhas, tokens, conversas privadas ou logs brutos no Git.
 
 O alvo atual é Minecraft Java 1.21.1 com Fabric e JDK 21. O JavaScript original é um projeto separado. Os testes usam ambientes temporários e mundo normal. Não toque nos mundos ou perfis pessoais. O dono quer conservar a cota. Perto de 10% na janela mais apertada, termine o passo seguro em andamento, salve o contexto e pause. Não faça trocas automáticas de conta, resgates de limite nem tentativas sem fim.

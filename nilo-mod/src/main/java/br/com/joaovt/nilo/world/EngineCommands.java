@@ -83,6 +83,8 @@ final class EngineCommands {
                                                 BlockPosArgument.getBlockPos(ctx, "fim"))))))
                 .then(literal("status")
                         .executes(ctx -> status(ctx.getSource().getPlayerOrException())))
+                .then(literal("diagnostico")
+                        .executes(ctx -> diagnostic(ctx.getSource().getPlayerOrException())))
                 .then(literal("historico")
                         .executes(ctx -> history(ctx.getSource().getPlayerOrException())))
                 .then(literal("rota")
@@ -236,6 +238,45 @@ final class EngineCommands {
         boolean next = enabled == null ? !nilo.enginePickaxeEconomy : enabled;
         nilo.enginePickaxeEconomy = next;
         owner.sendSystemMessage(Component.translatable(next ? "nilo.engine.economy_on" : "nilo.engine.economy_off"));
+        return 1;
+    }
+
+    private static int diagnostic(ServerPlayer owner) {
+        var nilo = NiloBonds.companionOf(owner);
+        if (nilo == null || !nilo.isAlive()) {
+            var death = MissionTrace.lastDeath(owner.getUUID());
+            var bondedEntity = NiloBonds.lastEntityId(owner);
+            if (death == null || !owner.isAlive()
+                    || (bondedEntity != null && !bondedEntity.equals(death.entityUuid()))) {
+                return fail(owner, "nilo.not_near");
+            }
+            owner.sendSystemMessage(Component.literal("Nilo pós-morte • causa=" + death.cause()
+                    + " t=" + death.tick() + " • " + death.timing()));
+            var events = death.events();
+            for (var line : events.subList(Math.max(0, events.size() - 4), events.size())) {
+                owner.sendSystemMessage(Component.literal(MissionTrace.truncate(line, 240)));
+            }
+            if (MissionTrace.dumpDeath(owner.getUUID(), owner.level().getGameTime(), death)) {
+                owner.sendSystemMessage(Component.literal("Histórico pós-morte salvo no log do servidor."));
+            }
+            return 1;
+        }
+        if (!nilo.belongsTo(owner) || nilo.level() != owner.level() || !owner.isAlive()) {
+            return fail(owner, "nilo.not_near");
+        }
+        if (nilo.engineStatus() != null) nilo.trace.event(nilo, "consulta", "consulta", "-");
+        var events = nilo.trace.recent(nilo.level().getGameTime());
+        owner.sendSystemMessage(Component.literal("Nilo • " + nilo.trace.timing()));
+        if (events.isEmpty()) {
+            owner.sendSystemMessage(Component.literal("Sem eventos recentes do motor."));
+            return 1;
+        }
+        for (var line : events.subList(Math.max(0, events.size() - 4), events.size())) {
+            owner.sendSystemMessage(Component.literal(MissionTrace.truncate(line, 240)));
+        }
+        if (nilo.trace.dump(nilo, "pedido")) {
+            owner.sendSystemMessage(Component.literal("Histórico recente salvo no log do servidor."));
+        }
         return 1;
     }
 

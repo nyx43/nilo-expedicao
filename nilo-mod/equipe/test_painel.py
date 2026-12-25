@@ -15,6 +15,7 @@ class Painel(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         local = Path(temp.name)
         (local / "rodadas").mkdir()
+        (local / "direcao.md").write_text("Contexto inicial")
         (local / "padrao.json").write_bytes((p.BASE / "padrao.json").read_bytes())
         for nome, valor in (("LOCAL", local), ("BASE", local), ("git", lambda *a: "abc"),
                             ("shutil.which", lambda cmd: cmd)):
@@ -33,6 +34,16 @@ class Painel(unittest.TestCase):
             p.nova("02")
         with self.assertRaises(ValueError):
             p.ler_tarefa("02", "opencode")
+
+    def test_direcao_congelada_em_consulta_e_edicao(self):
+        (p.BASE / "direcao.md").write_text("Próxima versão")
+        for item in (None, {"editar": ["src/test/Exemplo.java"], "ler": []}):
+            prompt = p.tarefa("02", "antigravity", item)[2]
+            self.assertIn("Contexto inicial", prompt)
+            self.assertIn("Analisar", prompt)
+            self.assertNotIn("Próxima versão", prompt)
+        self.arquivo.parent.joinpath("direcao.md").unlink()
+        self.assertEqual(p.ler_tarefa("02", "antigravity")[2], p.INSTRUCAO + "Analisar")
 
     def test_repeticao(self):
         def responder(args, segundos, pasta):

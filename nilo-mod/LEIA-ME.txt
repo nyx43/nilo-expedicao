@@ -1,4 +1,4 @@
-NILO 0.4.0   •   FABRIC   •   Minecraft Java 1.21.1
+NILO 0.5.0-alpha.1   •   FABRIC   •   Minecraft Java 1.21.1
 
 1. Faça backup do mundo. Use Java 21 e Fabric Loader 0.19.3 ou superior.
 2. Extraia o ZIP. Copie os quatro JARs de mods para a pasta mods do perfil:
@@ -66,6 +66,11 @@ ferramenta adequada e espaço. O desvio é limitado e a missão é retomada.
 /nilo motor economia ligar
 Usa pedra em vez de madeira quando ambas podem gerar o drop e poupa as
 picaretas de nível mais alto quando uma de pedra é suficiente.
+
+/nilo motor diagnostico
+Mostra as últimas ações e tempos do motor. Exporta até 96 eventos recentes
+para o log do servidor. Em modpacks, mantenha apenas uma cópia compatível
+de cada dependência e use o PlayerEngine incluído neste pacote.
 
 /nilo motor rota ligar
 Mostra o trecho atual da rota 3D com partículas.

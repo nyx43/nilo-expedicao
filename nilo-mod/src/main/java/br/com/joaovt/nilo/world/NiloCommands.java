@@ -24,7 +24,7 @@ public final class NiloCommands {
 
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = literal("nilo")
-                .requires(source -> source.getEntity() instanceof ServerPlayer)
+                .requires(source -> source.getEntity() instanceof ServerPlayer || source.hasPermission(2))
                 .executes(ctx -> help(ctx.getSource().getPlayerOrException()))
                 .then(literal("painel").executes(ctx -> panel(ctx.getSource().getPlayerOrException())))
                 .then(literal("base").executes(ctx -> base(ctx.getSource().getPlayerOrException(), false))

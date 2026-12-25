@@ -40,6 +40,36 @@ final class EnchantDiamondKit extends Task {
     private int targetXpLevel = 3;
     private int targetLapis = 1;
     private int nextEnchant;
+    private String decision = "iniciando";
+    private int lastProgress;
+    private int previousDiamonds = -1;
+    private int previousMissing = -1;
+    private long previousEnchanted = -1;
+    private boolean reportedStall;
+
+    String decision() {
+        return decision;
+    }
+
+    void observeProgress(int age) {
+        int diamonds = controller.getItemStorage().getItemCountInventoryOnly(Items.DIAMOND);
+        int missing = remainingDiamondsNeeded(nilo, table != null);
+        long enchanted = completed(nilo);
+        if (diamonds != previousDiamonds || missing != previousMissing || enchanted != previousEnchanted) {
+            previousDiamonds = diamonds;
+            previousMissing = missing;
+            previousEnchanted = enchanted;
+            lastProgress = age;
+            reportedStall = false;
+            nilo.trace.event(nilo, "kit custoRestante=" + missing + " encantadas=" + enchanted + "/9");
+        } else if (!reportedStall && age - lastProgress >= 1200) {
+            reportedStall = true;
+            nilo.trace.event(nilo, "sem_progresso", "kit sem mudança diamantes=" + diamonds
+                    + " custoRestante=" + missing + " encantadas=" + enchanted + "/9"
+                    + " decisao=" + decision, "-");
+            nilo.trace.dump(nilo, "kit sem mudança de diamantes ou peças por 1200 ticks");
+        }
+    }
 
     EnchantDiamondKit(NiloEntity nilo) {
         this.nilo = nilo;
@@ -111,26 +141,37 @@ final class EnchantDiamondKit extends Task {
             int diamondsInBag = storage.getItemCount(Items.DIAMOND);
             int totalDiamonds = remainingDiamondsNeeded(nilo, hasTable);
             // Não interrompe no meio de um veio de diamante ao alcance, mas fabrica upgrades aos poucos assim que fecha o veio.
-            if (!hasAdjacentDiamondOre(world)) {
+            boolean adjacentOre = hasAdjacentDiamondOre(world);
+            if (!adjacentOre) {
                 Item earlyCraft = nextProgressiveCraft(diamondsInBag);
                 if (earlyCraft != null) {
+                    decision = "fabricar " + earlyCraft.getDescriptionId()
+                            + " (diamantes=" + diamondsInBag + "/" + diamondCost(earlyCraft) + ")";
                     return TaskCatalogue.getItemTask(earlyCraft, 1);
                 }
             }
             if (diamondsInBag < totalDiamonds) {
+                decision = adjacentOre
+                        ? "minerar diamantes (adiado=minerio_adjacente diamantes=" + diamondsInBag + "/" + totalDiamonds + ")"
+                        : "minerar diamantes (faltam=" + diamondsInBag + "/" + totalDiamonds + ")";
                 return TaskCatalogue.getItemTask(Items.DIAMOND, totalDiamonds);
             }
         }
         if (table == null) {
             if (storage.getItemCount(Items.ENCHANTING_TABLE) == 0) {
+                decision = "obter mesa de encantamento (faltam_insumos)";
                 if (find(nilo, Items.DIAMOND_PICKAXE, false) == null) {
                     return TaskCatalogue.getItemTask(Items.DIAMOND_PICKAXE, 1);
                 }
                 return TaskCatalogue.getItemTask(Items.ENCHANTING_TABLE, 1);
             }
+            decision = "colocar mesa de encantamento";
             return PlaceBlockNearbyTask.workstation(controller, Blocks.ENCHANTING_TABLE);
         }
-        if (missing.length > 0) return TaskCatalogue.getSquashedItemTask(missing);
+        if (missing.length > 0) {
+            decision = "completar peças (restantes=" + missing.length + ")";
+            return TaskCatalogue.getSquashedItemTask(missing);
+        }
 
         int lapis = storage.getItemCountInventoryOnly(Items.LAPIS_LAZULI);
         int level = nilo.experienceLevel();
@@ -148,25 +189,32 @@ final class EnchantDiamondKit extends Task {
 
         // Recolher XP próximo antes de pedir mais carvão ao scanner de toda a coluna.
         if (level < targetXpLevel) {
+            decision = "repor XP (nivel=" + level + "/" + targetXpLevel + ")";
             Task pickup = approachExperience();
             if (pickup != null) return pickup;
         } else {
             orb = null;
         }
         if (level < targetXpLevel) {
+            decision = "repor XP (nivel=" + level + "/" + targetXpLevel + ")";
             collectExperience = TaskCatalogue.getItemTask(Items.COAL, storage.getItemCount(Items.COAL) + 1);
             return collectExperience;
         }
         if (lapis < targetLapis) {
+            decision = "repor lapis (lapis=" + lapis + "/" + targetLapis + ")";
             collectLapis = TaskCatalogue.getItemTask(Items.LAPIS_LAZULI, targetLapis);
             return collectLapis;
         }
-        if (table.distSqr(nilo.blockPosition()) > 9) return new GetWithinRangeOfBlockTask(table, 3);
+        if (table.distSqr(nilo.blockPosition()) > 9) {
+            decision = "aproximar mesa";
+            return new GetWithinRangeOfBlockTask(table, 3);
+        }
         if (nilo.tickCount < nextEnchant) return null;
 
         var item = PIECES.stream().filter(piece -> find(nilo, piece, true) == null)
                 .findFirst().orElse(null);
         if (item == null) return null;
+        decision = "encantar " + item.getDescriptionId();
         var stack = find(nilo, item, false);
         if (stack == null) return null;
         int power = (int) EnchantingTableBlock.BOOKSHELF_OFFSETS.stream()

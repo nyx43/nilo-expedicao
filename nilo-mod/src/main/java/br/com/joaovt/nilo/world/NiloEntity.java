@@ -90,6 +90,7 @@ public final class NiloEntity extends PathfinderMob
     private CompanionTask task;
     private CompoundTag pendingAutonomous;
     private CompoundTag pausedAutonomous;
+    final MissionTrace trace = new MissionTrace();
     private final Deque<String> engineHistory = new ArrayDeque<>();
     private final Set<UUID> routeViewers = new HashSet<>();
     String lastLocation = "";
@@ -203,6 +204,7 @@ public final class NiloEntity extends PathfinderMob
 
     void bind(Player player) {
         owner = player.getUUID();
+        MissionTrace.clearDeathSnapshot(owner);
         setCustomName(Component.translatable("entity.nilo.companion"));
         setCustomNameVisible(true);
         order(Order.FOLLOW);
@@ -354,6 +356,7 @@ public final class NiloEntity extends PathfinderMob
     }
 
     void pauseForNeedFood(EngineTask engine) {
+        trace.event(this, "pausa por comida");
         pausedAutonomous = engine.saveAutonomous();
         stopWork();
         brain.order(Order.STAY);
@@ -522,8 +525,10 @@ public final class NiloEntity extends PathfinderMob
 
     @Override
     public boolean hurt(DamageSource source, float amount) {
+        float before = getHealth();
         boolean hit = super.hurt(source, amount);
         if (hit && !level().isClientSide && task instanceof EngineTask) {
+            trace.damage(this, source, before);
             engineHunger.addExhaustion(0.1F);
         }
         return hit;
@@ -702,7 +707,9 @@ public final class NiloEntity extends PathfinderMob
             attackStrengthTicker++;
             if (tickCount % 10 == 0) NiloBonds.of(serverLevel.getServer()).track(owner, this);
             workChunks.follow(serverLevel, this);
+            long tickStart = System.nanoTime();
             engineTask.tick(engineOwner(serverLevel));
+            trace.measure(System.nanoTime() - tickStart);
             if (tickCount % 10 == 0) sendRouteParticles(serverLevel);
             if (task instanceof EngineTask activeEngine) {
                 if (activeEngine.suspended()) {
@@ -805,7 +812,8 @@ public final class NiloEntity extends PathfinderMob
             if (full && !canMergeIntoEngineBag(stack)) continue;
             int count = stack.getCount();
             if (engineInventory.insertStack(stack)) {
-                take(item, count);
+                int taken = count - stack.getCount();
+                if (taken > 0) take(item, taken);
                 if (stack.isEmpty()) item.discard();
                 picked = true;
             }
@@ -922,6 +930,15 @@ public final class NiloEntity extends PathfinderMob
     @Override
     public void die(DamageSource source) {
         if (!level().isClientSide) {
+            if (task instanceof EngineTask || pausedAutonomous != null
+                    || !trace.recent(level().getGameTime()).isEmpty()) {
+                String origin = source.getEntity() == null
+                        ? "-" : source.getEntity().getType().getDescriptionId();
+                String cause = source.getMsgId() + " origem=" + origin;
+                trace.event(this, "morte", "morte=" + cause, origin);
+                trace.recordDeath(owner, getId(), getUUID(), level().getGameTime(), cause);
+                trace.dump(this, "morte");
+            }
             pausedAutonomous = null;
             stopWork();
         }
@@ -931,6 +948,7 @@ public final class NiloEntity extends PathfinderMob
     @Override
     protected void dropEquipment() {
         Containers.dropContents(level(), this, backpack);
+        backpack.clearContent();
         for (ItemStack stack : engineInventory.armor) {
             if (!stack.isEmpty()) Containers.dropItemStack(level(), getX(), getY(), getZ(), stack.copy());
         }

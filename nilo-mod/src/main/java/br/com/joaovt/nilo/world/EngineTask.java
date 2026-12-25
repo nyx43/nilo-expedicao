@@ -48,6 +48,15 @@ final class EngineTask implements CompanionTask {
     private int lastSyncedRevision;
     private int age;
     private String lastRecordedPhase = "";
+    private String lastChain = "";
+    private String lastChainName = "";
+    private String lastAction = "";
+    private String lastDecision = "";
+    private BlockPos lastProgressPos;
+    private int lastProgressAge;
+    private int lastProgressItems = -1;
+    private boolean reportedStall;
+    private int nextSample;
 
     EngineTask(ServerPlayer owner, NiloEntity nilo, SimpleContainer bag, Function<ServerPlayer, WorkNote> completion,
                Function<PlayerEngineController, Task> factory) {
@@ -286,12 +295,99 @@ final class EngineTask implements CompanionTask {
         if (activeChain == null) return;
         String chainName = activeChain.getName();
         var tasks = activeChain.getTasks();
+        String action = tasks.isEmpty() ? "-" : tasks.getLast().getClass().getSimpleName();
+        String decision = rootTask instanceof EnchantDiamondKit kit ? kit.decision() : "-";
+        String chain = controller.getTaskRunner().statusReport;
+        boolean chainChanged = !chainName.equals(lastChainName);
+        boolean stateChanged = !chain.equals(lastChain) || !action.equals(lastAction) || !decision.equals(lastDecision)
+                || age >= nextSample;
+        String threat = null;
+        if (chainChanged && !lastChainName.isEmpty()) {
+            threat = nearestThreat();
+            String type;
+            if ("User Tasks".equals(lastChainName) && !"User Tasks".equals(chainName)) {
+                type = "interrupcao";
+            } else if (!"User Tasks".equals(lastChainName) && "User Tasks".equals(chainName)) {
+                type = "retomada_cadeia";
+            } else {
+                type = "troca";
+            }
+            var path = controller.getBaritone().getPathingBehavior().getPath();
+            String route = path.isPresent() ? path.get().getDest().toShortString() : "-";
+            nilo.trace.event(nilo, type,
+                    "de=" + lastChainName + "/" + lastAction
+                            + " para=" + chainName + "/" + action
+                            + " " + chain
+                            + " últimaDecisãoKit=" + decision
+                            + " destino=" + route,
+                    threat);
+        }
+        if (stateChanged) {
+            if (threat == null) threat = nearestThreat();
+            lastChain = chain;
+            lastChainName = chainName;
+            lastAction = action;
+            lastDecision = decision;
+            nextSample = age + 40;
+            var path = controller.getBaritone().getPathingBehavior().getPath();
+            String route = path.isPresent() ? path.get().getDest().toShortString() : "-";
+            nilo.trace.event(nilo, "estado",
+                    chain + " ação=" + action + " últimaDecisãoKit=" + decision + " destino=" + route,
+                    threat);
+        }
+        if (rootTask instanceof EnchantDiamondKit kit && kit.controller != null && age % 20 == 0) {
+            kit.observeProgress(age);
+        }
+        observeGenericProgress(chainName, action, decision, threat);
         String leaf = tasks.isEmpty() ? chainName : summarizeTask(tasks.getLast());
         String phase = describeMilestone(chainName, leaf);
         if (phase != null && !phase.equals(lastRecordedPhase)) {
             lastRecordedPhase = phase;
             nilo.recordHistory(phase);
         }
+    }
+
+    private void observeGenericProgress(String chainName, String action, String decision, String threat) {
+        if (age % 20 != 0) return;
+        BlockPos pos = nilo.blockPosition();
+        int itemCount = 0;
+        for (ItemStack stack : engineBag.main) {
+            if (!stack.isEmpty()) itemCount += stack.getCount();
+        }
+        boolean moved = lastProgressPos == null || pos.distManhattan(lastProgressPos) >= 2;
+        boolean changedItems = itemCount != lastProgressItems;
+        if (moved || changedItems) {
+            lastProgressPos = pos.immutable();
+            lastProgressItems = itemCount;
+            lastProgressAge = age;
+            reportedStall = false;
+        } else if (!reportedStall && age - lastProgressAge >= MissionTrace.WINDOW) {
+            reportedStall = true;
+            String actualThreat = threat != null ? threat : nearestThreat();
+            nilo.trace.event(nilo, "sem_progresso",
+                    "ticksSemAvanco=" + (age - lastProgressAge)
+                            + " cadeia=" + chainName + " ação=" + action + " decisão=" + decision,
+                    actualThreat);
+            nilo.trace.dump(nilo, "sem progresso por " + MissionTrace.WINDOW + " ticks");
+        }
+    }
+
+    private String nearestThreat() {
+        var hostiles = controller.getEntityTracker().getHostiles();
+        if (hostiles == null || hostiles.isEmpty()) return "-";
+        net.minecraft.world.entity.LivingEntity best = null;
+        double bestDist = Double.MAX_VALUE;
+        for (var mob : hostiles) {
+            if (mob == null || !mob.isAlive()) continue;
+            double dist = mob.distanceToSqr(nilo);
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = mob;
+            }
+        }
+        if (best == null) return "-";
+        String key = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(best.getType()).toString();
+        return key + "@" + (int) Math.round(Math.sqrt(bestDist)) + "m";
     }
 
     private static String summarizeTask(Task task) {
@@ -348,16 +444,19 @@ final class EngineTask implements CompanionTask {
                 nilo.setSprinting(false);
                 nilo.getNavigation().stop();
                 suspended = true;
+                nilo.trace.event(nilo, "suspenso por perda de controle");
             }
             return;
         }
         if (suspended || actor != owner) {
+            if (suspended) nilo.trace.event(nilo, "controle recuperado");
             owner = actor;
             controller.setOwner(actor);
             suspended = false;
         }
         if (!started) {
             started = true;
+            nilo.trace.start(nilo, rootTask == null ? "sem receita" : rootTask.getClass().getSimpleName(), age);
             if (autonomous() && autonomous.reached(bag, engineBag)) {
                 end(WorkNote.COMPLETE);
                 return;
@@ -404,6 +503,12 @@ final class EngineTask implements CompanionTask {
 
     private void end(WorkNote result) {
         if (!nilo.workingOn(this)) return;
+        nilo.trace.event(nilo, "resultado", "resultado=" + result.name()
+                + " cadeia=" + (lastChainName.isEmpty() ? "-" : lastChainName)
+                + " ação=" + (lastAction.isEmpty() ? "-" : lastAction), nearestThreat());
+        if (result == WorkNote.NEED_FOOD || result == WorkNote.TIMEOUT || result == WorkNote.NO_RECIPE) {
+            nilo.trace.dump(nilo, "resultado=" + result.name());
+        }
         ServerPlayer target = owner;
         if (autonomous() && result == WorkNote.NEED_FOOD) {
             nilo.pauseForNeedFood(this);
@@ -422,6 +527,7 @@ final class EngineTask implements CompanionTask {
     public void stop() {
         if (stopping) return;
         stopping = true;
+        if (started && nilo.isAlive()) nilo.trace.event(nilo, "motor encerrado");
         try {
             controller.stop();
         } finally {

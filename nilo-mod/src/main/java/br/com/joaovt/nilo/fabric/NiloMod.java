@@ -45,6 +45,7 @@ public final class NiloMod implements ModInitializer {
         CommandRegistrationCallback.EVENT.register((dispatcher, registries, environment) ->
                 NiloCommands.register(dispatcher));
         ServerLifecycleEvents.SERVER_STARTING.register(server -> config = NiloConfig.load());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> br.com.joaovt.nilo.world.MissionTrace.clearDeathSnapshots());
         Registry.register(BuiltInRegistries.ENTITY_TYPE, id("companion"), COMPANION);
         FabricDefaultAttributeRegistry.register(COMPANION, NiloEntity.attributes());
         Registry.register(BuiltInRegistries.MENU, id("backpack"), NiloMenu.TYPE);

@@ -81,7 +81,7 @@ if (providers.gradleProperty('gameTests').isPresent()) {
     }
 }
 
-// Mantenha os dois JARs de produção separados. O runtime do Loom para
+// Mantenha os quatro JARs de produção separados. O runtime do Loom para
 // desenvolvimento tem classes remapeadas que não servem num perfil comum.
 configurations {
     installerApi {
@@ -101,15 +101,15 @@ def arquivosParaInstalar = copySpec {
     into('ia') { from('ia') { include 'ponte.py', 'livre.py', 'README.md' } }
     into('mods') { from modsDeJogo }
 }
-tasks.register('prepararMods', Copy) {
+tasks.register('prepararMods', Sync) {
     group = 'distribution'
-    description = 'Reúne Nilo e Fabric API na pasta instalar/mods.'
+    description = 'Reúne Nilo e suas dependências na pasta instalar/mods.'
     into layout.projectDirectory.dir('instalar')
     with arquivosParaInstalar
 }
 tasks.register('pacote', Zip) {
     group = 'distribution'
-    description = 'Empacota os dois mods e um guia rápido.'
+    description = 'Empacota os quatro JARs e um guia rápido.'
     archiveBaseName = "Nilo-Fabric-${minecraft_version}"
     destinationDirectory = layout.buildDirectory.dir('distributions')
     with arquivosParaInstalar

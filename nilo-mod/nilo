@@ -12,7 +12,7 @@ case "${1:-ajuda}" in
       '  ./nilo equipe      Mostra o estado das rodadas dos três agentes' \
       '  ./nilo jogar       Abre um cliente de teste separado do seu launcher' \
       '  ./nilo testar      Executa JUnit e GameTest em um mundo de teste' \
-      '  ./nilo compilar    Gera os dois JARs em instalar/mods e o ZIP em build/distributions'
+      '  ./nilo compilar    Gera os quatro JARs em instalar/mods e o ZIP em build/distributions'
     exit 0 ;;
   *) printf 'Opção desconhecida. Use ./nilo ajuda\n' >&2; exit 2 ;;
 esac

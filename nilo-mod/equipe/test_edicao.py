@@ -37,12 +37,16 @@ class Edicao(unittest.TestCase):
     def test_duas_entregas(self):
         # Cada ferramenta simulada precisa encontrar a outra em execução.
         repo = self.root / "repo"
-        subprocess.run(["git", "clone", "-q", "-b", "main", str(p.ROOT), repo], check=True)
+        origem = Path(p.git("rev-parse", "--show-toplevel"))
+        subprocess.run(["git", "clone", "-q", "-b", "main", str(origem), repo], check=True)
+        repo = repo / p.ROOT.relative_to(origem)
+        shutil.copyfile(p.BASE / "direcao.md", repo / "equipe/direcao.md")
         for arquivo in p.BASE.glob("*.py"):
             shutil.copyfile(arquivo, repo / "equipe" / arquivo.name)
         rodadas = repo / "equipe" / "rodadas"
         shutil.copytree(rodadas / "02", rodadas / "simulada",
                         ignore=shutil.ignore_patterns("resultado.md"))
+        shutil.copyfile(p.BASE / "direcao.md", rodadas / "simulada/direcao.md")
         for nome in ("opencode", "agy"):
             cli = self.root / nome
             cli.write_text("""#!/usr/bin/env python3
@@ -56,6 +60,8 @@ with open(os.devnull, 'wb') as test:
     test.write(b'child-process')
 assert 'OLDPWD' not in os.environ
 assert not (cli.parent / 'repo' / 'nilo').exists()
+assert not (cli.parent / 'repo' / 'nilo-mod' / 'nilo').exists()
+assert 'modpacks' in sys.argv[-1]
 assert not Path('.git').exists()
 assert len(list(Path('src').rglob('*.java'))) == 2
 cli.with_suffix('.pronto').touch()

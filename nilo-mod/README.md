@@ -1,6 +1,6 @@
 # Nilo para Fabric
 
-**Minecraft Java 1.21.1 · Nilo 0.4.0 · Java 21**
+**Minecraft Java 1.21.1 · Nilo 0.5.0-alpha.1 · Java 21**
 
 O Nilo viaja com você, carrega uma mochila de 36 espaços e atende ao apito. Perto de uma floresta, ele já consegue sair de mãos vazias e voltar com uma bancada e cinco ferramentas.
 
@@ -10,16 +10,16 @@ O Nilo viaja com você, carrega uma mochila de 36 espaços e atende ao apito. Pe
 
 No Linux, abra o terminal na pasta do projeto e execute `./nilo jogar`. O cliente de teste usa o nome local `NiloTeste` e guarda os mundos em `run/cliente/saves`. Escolha **Um jogador**, crie um mundo de tipo **Normal** e comece em Sobrevivência. A primeira execução pode baixar o jogo e as dependências.
 
-Para jogar pelo SKlauncher ou outro launcher, use um perfil de **Minecraft Java 1.21.1** com [Fabric Loader 0.19.3 ou superior](https://fabricmc.net/use/installer/) e Java 21. Extraia o ZIP de instalação e copie os dois JARs de `mods/` para a pasta `mods` do perfil. Também pode usar os arquivos de `instalar/mods/` depois de executar `./nilo compilar`.
+Para jogar pelo SKlauncher ou outro launcher, use um perfil de **Minecraft Java 1.21.1** com [Fabric Loader 0.19.3 ou superior](https://fabricmc.net/use/installer/) e Java 21. Extraia o ZIP de instalação e copie os quatro JARs de `mods/` para a pasta `mods` do perfil. Também pode usar os arquivos de `instalar/mods/` depois de executar `./nilo compilar`.
 
 - Ao atualizar, substitua o JAR antigo do Nilo. Mantenha só uma cópia da [Fabric API 0.116.19+1.21.1](https://maven.fabricmc.net/net/fabricmc/fabric-api/fabric-api/0.116.19+1.21.1/), já incluída no ZIP.
-- Em multijogador, instale os dois JARs nos clientes e no servidor Fabric. O Nilo é uma entidade do jogo e dispensa uma conta própria e o processo do bot JavaScript.
+- Em multijogador, instale os quatro JARs nos clientes e no servidor Fabric. O Nilo é uma entidade do jogo e dispensa uma conta própria e o processo do bot JavaScript.
 - Faça uma cópia de segurança antes de instalar ou remover mods em um mundo que queira preservar. Mundos de versões posteriores do Minecraft não devem ser abertos na 1.21.1.
 
 ## Primeiros passos
 
-1. Faça uma cópia do mundo. Instale a mesma versão no servidor e nos clientes. Em modpacks que já tenham Fabric API compatível, substitua apenas o JAR do Nilo. Mantenha uma única versão de cada mod.
-2. Ao gerar `config/nilo.properties`, a 0.4.0 ativa a entrada automática. Um arquivo antigo mantém a escolha salva e a ausência da chave nesse arquivo vale como desligado. Para ativar, use `autoJoin=true` antes de reabrir o mundo. Se faltar chão seguro, vá até uma clareira. O aviso vem pelo chat privado e o jogo tenta de novo por até 30 segundos.
+1. Faça uma cópia do mundo. Instale a mesma versão no servidor e nos clientes. No modpack, confira Nilo, PlayerEngine do pacote, Fabric API e Architectury. Aproveite as dependências compatíveis já instaladas. Mantenha uma única versão de cada mod.
+2. Ao gerar `config/nilo.properties`, a 0.5.0-alpha.1 ativa a entrada automática. Um arquivo antigo mantém a escolha salva e a ausência da chave nesse arquivo vale como desligado. Para ativar, use `autoJoin=true` antes de reabrir o mundo. Se faltar chão seguro, vá até uma clareira. O aviso vem pelo chat privado e o jogo tenta de novo por até 30 segundos.
 3. O apito leva uma pena, um graveto e um lingote de cobre em qualquer posição da grade. Use-o para chamar o primeiro Nilo, recuperar um Nilo descarregado ou abrir o painel se ele estiver presente. Com o apito no ar, agachar alterna entre seguir e esperar.
 4. Abra o painel pelo botão no inventário, com o apito, com um clique direito no Nilo ou com `/nilo painel`. O dono pode consultar e interromper o trabalho à distância na mesma dimensão com a entidade carregada. Para mover itens, fique a até oito blocos dele. **Chamar** traz o companheiro para perto e pausa um pedido de madeira.
 5. Em **Pedidos**, clique no botão **Madeira >** para trocar de recurso, pedir o conjunto completo, procurar uma floresta escura ou um sino e abrir as obras. Para madeira, digite `137` ou `2p+9` e pressione Enter. O total inclui os troncos comuns na mochila. Se tiver 12 e pedir 30, faltam 18. O progresso fica no painel. A última árvore pode render a mais. Em **Configurações**, escolha a aparência e o destino da madeira.
@@ -121,7 +121,7 @@ Os identificadores aceitos são `nilo`, `explorer`, `explorer_slim`, `yuta`, `do
 
 As duas skins são do Minecraft Library e foram disponibilizadas sob [CC0 1.0](https://creativecommons.org/publicdomain/zero/1.0/). Os arquivos originais ficam no mod, junto da aparência clássica do Nilo. Veja os [créditos e hashes](src/main/resources/NILO-CREDITS.txt). A textura original continua sendo o padrão para mundos anteriores.
 
-Para usar seu próprio PNG de 64 × 64 pixels, extraia o pacote opcional `Nilo-Skins-1.21.1-0.4.0.zip` em `resourcepacks/Nilo-Skins/`. Siga o [guia de personalização](skins/COMO-USAR.txt). O servidor sincroniza a variante escolhida. As imagens de um pacote de recursos só aparecem nos clientes que o ativarem.
+Para usar seu próprio PNG de 64 × 64 pixels, extraia o pacote opcional `Nilo-Skins-1.21.1-0.5.0-alpha.1.zip` em `resourcepacks/Nilo-Skins/`. Siga o [guia de personalização](skins/COMO-USAR.txt). O servidor sincroniza a variante escolhida. As imagens de um pacote de recursos só aparecem nos clientes que o ativarem.
 
 ## Vida e vínculo
 
@@ -130,6 +130,12 @@ Cada jogador tem um Nilo e só o dono pode abrir a mochila. Em modo de acompanha
 O apito procura solo seguro e tenta trazer o mesmo companheiro inclusive de regiões descarregadas ou de outra dimensão. Se não o encontrar, informa a última posição conhecida e evita criar uma segunda cópia.
 
 Quando faltam ao menos quatro pontos de vida, o Nilo pode comer um pão comum da mochila e recuperar quatro pontos. O intervalo mínimo é de dez segundos de jogo. Se morrer, deixa os itens no chão, onde podem desaparecer ou ser destruídos. O próximo chamado cria um novo companheiro com a mochila vazia.
+
+## Diagnóstico de expedições
+
+Use `/nilo motor diagnostico` para consultar seu Nilo. O chat mostra até quatro eventos e a duração das atualizações do motor. O histórico completo disponível vai para o log do servidor, com intervalo de cinco segundos de jogo entre exportações manuais. O registro guarda até 96 eventos dos últimos 1.200 ticks. Em morte durante a missão ou pausa por comida, o log recebe os eventos recentes. O kit também registra uma amostra quando passam 1.200 ticks ativos sem mudança nos diamantes, custo ou peças encantadas.
+
+O campo `últimaDecisãoKit` descreve a última intenção do kit. Compare com a cadeia vencedora e a ação realmente executada. O tempo medido inclui a chamada de atualização do motor na thread do servidor. Para medir o custo adicional do diagnóstico, compare execuções equivalentes com e sem a instrumentação.
 
 ## Desenvolvimento
 
