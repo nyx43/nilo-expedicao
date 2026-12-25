@@ -126,19 +126,13 @@ public final class ProjectileWallPlanner {
          if (distSqr >= 150.0) {
             continue;
          }
-         if (playerPos.distanceToSqr(projectile.position) < playerPos.distanceToSqr(projectile.position.add(projectile.velocity))) {
-            continue;
-         }
-         Vec3 expectedHit = ProjectileHelper.calculateArrowClosestApproach(projectile, playerPos);
-         Vec3 delta = playerPos.subtract(expectedHit);
-         double horizontalSq = delta.x * delta.x + delta.z * delta.z;
-         double vertical = Math.abs(delta.y);
-         if (horizontalSq >= 4.0 || vertical >= 10.0) {
+         ProjectileHelper.Approach approach = ProjectileHelper.predictThreat(
+            projectile, playerPos, ProjectileHelper.DODGE_RADIUS, ProjectileHelper.DODGE_HEIGHT);
+         if (approach == null) {
             continue;
          }
          double dist = Math.sqrt(projectile.position.distanceToSqr(playerEye));
-         double speed = projectile.velocity.length();
-         double ticksToImpact = speed > 0.05 ? dist / speed : 0.0;
+         double ticksToImpact = approach.ticks();
          if (ticksToImpact < bestTime) {
             bestTime = ticksToImpact;
             String projName = projectile.projectileType instanceof Class<?> projClass

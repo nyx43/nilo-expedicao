@@ -41,7 +41,7 @@ public class EntityTracker extends Tracker {
    private final HashMap<Class, List<Entity>> entityMap = new HashMap<>();
    private final List<Entity> closeEntities = new ArrayList<>();
    private volatile List<LivingEntity> hostiles = List.of();
-   private final List<CachedProjectile> projectiles = new ArrayList<>();
+   private volatile List<CachedProjectile> projectiles = List.of();
    private final HashMap<String, Player> playerMap = new HashMap<>();
    private final HashMap<String, Vec3> playerLastCoordinates = new HashMap<>();
    private final EntityLocateBlacklist entityBlacklist = new EntityLocateBlacklist();
@@ -278,20 +278,22 @@ public class EntityTracker extends Tracker {
    }
 
    public List<CachedProjectile> getProjectiles() {
-      this.ensureUpdated();
-      synchronized (BaritoneHelper.MINECRAFT_LOCK) {
-         return this.projectiles;
-      }
+      this.updateOnServerThread();
+      return this.projectiles;
    }
 
    public List<LivingEntity> getHostiles() {
+      this.updateOnServerThread();
+      return this.hostiles;
+   }
+
+   private void updateOnServerThread() {
       var world = this.mod.getWorld();
       // A heurística roda em outra thread. Atualizar o tracker ali pode pedir um
       // chunk ao servidor enquanto o próprio servidor espera pelo tracker.
       if (world != null && world.getServer().isSameThread()) {
          this.ensureUpdated();
       }
-      return this.hostiles;
    }
 
    public boolean isPlayerLoaded(String name) {
@@ -338,7 +340,7 @@ public class EntityTracker extends Tracker {
          this.itemDropLocations.clear();
          this.entityMap.clear();
          this.closeEntities.clear();
-         this.projectiles.clear();
+         List<CachedProjectile> currentProjectiles = new ArrayList<>();
          List<LivingEntity> currentHostiles = new ArrayList<>();
          this.playerMap.clear();
          if (this.mod.getWorld() != null) {
@@ -401,7 +403,7 @@ public class EntityTracker extends Tracker {
                            proj.velocity = projEntity.getDeltaMovement();
                            proj.gravity = ProjectileHelper.hasGravity(projEntity) ? 0.05F : 0.0;
                            proj.projectileType = projEntity.getClass();
-                           this.projectiles.add(proj);
+                           currentProjectiles.add(proj);
                         }
                      }
                   } else if (entity instanceof Player player) {
@@ -412,12 +414,14 @@ public class EntityTracker extends Tracker {
                }
             }
          }
+         this.projectiles = List.copyOf(currentProjectiles);
          this.hostiles = List.copyOf(currentHostiles);
       }
    }
 
    @Override
    protected void reset() {
+      this.projectiles = List.of();
       this.entityBlacklist.clear();
    }
 }

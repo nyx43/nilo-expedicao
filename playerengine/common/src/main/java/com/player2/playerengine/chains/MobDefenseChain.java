@@ -22,6 +22,7 @@ import com.player2.playerengine.util.baritone.CachedProjectile;
 import com.player2.playerengine.util.helpers.BaritoneHelper;
 import com.player2.playerengine.util.helpers.EntityHelper;
 import com.player2.playerengine.util.helpers.LookHelper;
+import com.player2.playerengine.util.helpers.ProjectileHelper;
 import com.player2.playerengine.util.helpers.ShieldHelper;
 import com.player2.playerengine.util.helpers.StorageHelper;
 import com.player2.playerengine.util.helpers.WorldHelper;
@@ -75,8 +76,6 @@ import net.minecraft.world.phys.Vec3;
 public class MobDefenseChain extends SingleTaskChain {
    private static final double DANGER_KEEP_DISTANCE = 30.0;
    private static final double CREEPER_KEEP_DISTANCE = 10.0;
-   private static final double ARROW_KEEP_DISTANCE_HORIZONTAL = 2.0;
-   private static final double ARROW_KEEP_DISTANCE_VERTICAL = 10.0;
    private static final double SAFE_KEEP_DISTANCE = 8.0;
    private static final int WALL_ABORT_BACKOFF_TICKS = 30;
    private static final List<Class<? extends Entity>> ignoredMobs = List.of(
@@ -304,12 +303,6 @@ public class MobDefenseChain extends SingleTaskChain {
                );
             }
          }
-         if (threat.projectileInFlight()) {
-            return new DefenseProposal(
-               DefenseAction.DODGE_PROJECTILE, 65.0F, "dodge_projectile", threat.label(),
-               DodgeProjectilesTask.class.getSimpleName(), null, fireBlock, null, true, true, false
-            );
-         }
       }
 
       if (this.isInDanger(mod)
@@ -391,6 +384,12 @@ public class MobDefenseChain extends SingleTaskChain {
          return;
       }
 
+      // Só a cadeia escolhida pode encerrar a espera após um veto de construção.
+      if (this.wallBackoffPos != null && !this.isWallInBackoff(mod.getPlayer())) {
+         this.wallBackoffUntilTick = -1;
+         this.wallBackoffPos = null;
+      }
+
       // Se a tarefa anteriormente instalada já terminou ou parou, limpa antes de aplicar a nova proposta.
       if (this.mainTask != null && (this.mainTask.stopped() || (this.mainTask.controller != null && this.mainTask.isFinished()))) {
          this.onTaskFinish(mod);
@@ -437,7 +436,7 @@ public class MobDefenseChain extends SingleTaskChain {
             this.setTask(new ProjectileProtectionWallTask(mod));
          }
          case DODGE_PROJECTILE -> {
-            DodgeProjectilesTask dodge = new DodgeProjectilesTask(ARROW_KEEP_DISTANCE_HORIZONTAL, ARROW_KEEP_DISTANCE_VERTICAL);
+            DodgeProjectilesTask dodge = new DodgeProjectilesTask(ProjectileHelper.DODGE_RADIUS, ProjectileHelper.DODGE_HEIGHT);
             dodge.controller = mod;
             this.setTask(dodge);
             this.runAwayTask = this.mainTask instanceof CustomBaritoneGoalTask active ? active : null;
@@ -493,15 +492,8 @@ public class MobDefenseChain extends SingleTaskChain {
    }
 
    private boolean isWallInBackoff(LivingEntity player) {
-      if (player == null || player.tickCount >= this.wallBackoffUntilTick) {
-         return false;
-      }
-      if (this.wallBackoffPos != null && player.blockPosition().distSqr(this.wallBackoffPos) >= 9.0) {
-         this.wallBackoffUntilTick = -1;
-         this.wallBackoffPos = null;
-         return false;
-      }
-      return true;
+      return player != null && player.tickCount < this.wallBackoffUntilTick
+         && this.wallBackoffPos != null && player.blockPosition().distSqr(this.wallBackoffPos) < 9.0;
    }
 
    private boolean hasCloseGhastFireball(PlayerEngineController mod) {

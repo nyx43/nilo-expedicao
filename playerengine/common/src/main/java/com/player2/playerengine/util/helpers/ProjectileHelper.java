@@ -15,32 +15,93 @@ public class ProjectileHelper {
       return entity instanceof AbstractHurtingProjectile ? false : !entity.isNoGravity();
    }
 
-   private static Vec3 getClosestPointOnFlatLine(double shootX, double shootZ, double velX, double velZ, double playerX, double playerZ) {
-      double deltaX = playerX - shootX;
-      double deltaZ = playerZ - shootZ;
-      double t = (velX * deltaX + velZ * deltaZ) / (velX * velX + velZ * velZ);
-      double hitX = shootX + velX * t;
-      double hitZ = shootZ + velZ * t;
-      return new Vec3(hitX, 0.0, hitZ);
+   public static final double DODGE_RADIUS = 2.0;
+   public static final double DODGE_HEIGHT = 2.5;
+   // A shot already within the body and arrow hit margin can still connect this tick.
+   private static final double CONTACT_RADIUS_SQ = 0.6 * 0.6;
+   private static final int PREDICTION_TICKS = 24;
+   private static final double AIR_DRAG = 0.99F;
+   private static final double MIN_HORIZONTAL_SPEED_SQ = 1.0E-12;
+
+   public record Approach(Vec3 point, double ticks, double horizontalSq) {}
+
+   /** A bounded sweep of future tick segments. Null means no threat within the requested margins. */
+   public static Approach predictThreat(CachedProjectile shot, Vec3 feet, double radius, double vertical) {
+      if (shot == null || shot.position == null || shot.velocity == null || !(radius > 0 && vertical > 0)) {
+         return null;
+      }
+      return sweep(shot.position, shot.velocity, shot.gravity, feet, radius * radius, vertical);
    }
 
-   public static double getFlatDistanceSqr(double shootX, double shootZ, double velX, double velZ, double playerX, double playerZ) {
-      return getClosestPointOnFlatLine(shootX, shootZ, velX, velZ, playerX, playerZ).distanceToSqr(playerX, 0.0, playerZ);
+   private static Approach sweep(Vec3 start, Vec3 velocity, double gravity, Vec3 target, double radiusSq, double vertical) {
+      // In air an arrow moves first, then drag and gravity change next tick's velocity.
+      // Gravity-free projectiles use a linear extrapolation from the latest tracker sample.
+      double drag = gravity == 0 ? 1.0 : AIR_DRAG;
+      double x = start.x - target.x, y = start.y - target.y, z = start.z - target.z;
+      double vx = velocity.x, vy = velocity.y, vz = velocity.z;
+      double speedSq = vx * vx + vz * vz;
+      boolean verticalShot = speedSq < MIN_HORIZONTAL_SPEED_SQ;
+      double along = -(x * vx + z * vz);
+      boolean bounded = Double.isFinite(vertical);
+      if (!Double.isFinite(x + y + z + vx + vy + vz + gravity) || !Double.isFinite(speedSq)) {
+         return null;
+      }
+      if (!verticalShot) {
+         // Horizontal drag changes speed, but not direction. Reject misses before stepping.
+         double cross = x * vz - z * vx;
+         if (cross * cross >= radiusSq * speedSq || (bounded && along < 0 && x * x + z * z >= CONTACT_RADIUS_SQ)) {
+            return null;
+         }
+      } else if (x * x + z * z >= radiusSq) {
+         return null;
+      }
+
+      // A node denotes the feet. Allow a block of downward clearance for a descending
+      // shot and cover the body plus a small margin above the head.
+      double low = bounded ? -Math.min(1.0, vertical) : Double.NEGATIVE_INFINITY;
+      double high = bounded ? Math.min(DODGE_HEIGHT, vertical) : Double.POSITIVE_INFINITY;
+      double bestSq = radiusSq;
+      double bestTime = -1;
+      double bestX = 0, bestY = 0, bestZ = 0;
+      for (int tick = 0; tick < PREDICTION_TICKS; tick++) {
+         if (y < low && vy <= 0) break;
+         double from = 0, to = 1;
+         if (vy != 0) {
+            double a = (low - y) / vy, b = (high - y) / vy;
+            from = Math.max(0, Math.min(a, b));
+            to = Math.min(1, Math.max(a, b));
+         } else if (y < low || y > high) {
+            to = -1;
+         }
+         double projection = verticalShot ? (vy == 0 ? 0 : -y / vy) : -(x * vx + z * vz) / (vx * vx + vz * vz);
+         if (from <= to) {
+            double u = Math.clamp(projection, from, to);
+            double dx = x + u * vx, dz = z + u * vz;
+            double distanceSq = dx * dx + dz * dz;
+            if (distanceSq < bestSq) {
+               bestSq = distanceSq;
+               bestTime = tick + u;
+               bestX = dx;
+               bestY = y + u * vy;
+               bestZ = dz;
+            }
+         }
+         // Past the horizontal minimum no later segment can improve an accepted point.
+         if (bestTime >= 0 && (verticalShot || projection <= 1)) break;
+         x += vx;
+         y += vy;
+         z += vz;
+         if (projection <= 1 && !verticalShot && x * x + z * z >= radiusSq) break;
+         vx *= drag;
+         vy = vy * drag - gravity;
+         vz *= drag;
+      }
+      return bestTime < 0 ? null : new Approach(target.add(bestX, bestY, bestZ), bestTime, bestSq);
    }
 
-   private static double getArrowHitHeight(double gravity, double horizontalVel, double verticalVel, double initialHeight, double distanceTraveled) {
-      double time = distanceTraveled / horizontalVel;
-      return initialHeight - verticalVel * time - 0.5 * gravity * time * time;
-   }
-
-   public static Vec3 calculateArrowClosestApproach(Vec3 shootOrigin, Vec3 shootVelocity, double yGravity, Vec3 playerOrigin) {
-      Vec3 flatEncounter = getClosestPointOnFlatLine(shootOrigin.x, shootOrigin.z, shootVelocity.x, shootVelocity.z, playerOrigin.x, playerOrigin.z);
-      double encounterDistanceTraveled = flatEncounter.subtract(shootOrigin.x, flatEncounter.y, shootOrigin.z).length();
-      double horizontalVel = Math.sqrt(shootVelocity.x * shootVelocity.x + shootVelocity.z * shootVelocity.z);
-      double verticalVel = shootVelocity.y;
-      double initialHeight = shootOrigin.y;
-      double hitHeight = getArrowHitHeight(yGravity, horizontalVel, verticalVel, initialHeight, encounterDistanceTraveled);
-      return new Vec3(flatEncounter.x, hitHeight, flatEncounter.z);
+   public static Vec3 calculateArrowClosestApproach(Vec3 origin, Vec3 velocity, double gravity, Vec3 target) {
+      Approach result = sweep(origin, velocity, gravity, target, Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY);
+      return result == null ? origin : result.point();
    }
 
    public static Vec3 calculateArrowClosestApproach(CachedProjectile projectile, Vec3 pos) {

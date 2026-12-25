@@ -5,6 +5,7 @@ import static br.com.joaovt.nilo.world.EngineExpeditionLoopsGameTests.assertShor
 
 import br.com.joaovt.nilo.fabric.NiloMod;
 import com.player2.playerengine.PlayerEngineController;
+import com.player2.playerengine.mixins.PersistentProjectileEntityAccessor;
 import com.player2.playerengine.tasks.base.Task;
 import com.player2.playerengine.tasks.construction.ProjectileProtectionWallTask;
 import com.player2.playerengine.tasks.construction.ProjectileWallPlanner;
@@ -248,6 +249,7 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
         test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> new GetToBlockTask(holdGoal)),
                 "Iniciar tarefa base");
 
+        Arrow[] launched = new Arrow[1];
         Vec3[] arrowOrigin = new Vec3[1];
         long[] launchTick = {-1L};
         var seq = test.startSequence();
@@ -257,6 +259,7 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
             var arrow = new Arrow(EntityType.ARROW, test.getLevel());
             var spawn = test.absolutePos(new BlockPos(16, 2, 6));
             arrowOrigin[0] = new Vec3(spawn.getX() + 0.5, spawn.getY() + 0.6, spawn.getZ() + 0.5);
+            launched[0] = arrow;
             arrow.setPos(arrowOrigin[0]);
             arrow.setDeltaMovement(-0.95, 0.22, 0.0);
             test.getLevel().addFreshEntity(arrow);
@@ -275,11 +278,90 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
                     "Flecha em voo sem arco ergueu cobertura (covered=" + covered + " cobble=" + cobble
                             + " reacted=" + reactedToArrow + " ticks=" + reactionTicks + ")");
         });
+        seq.thenIdle(12);
         seq.thenExecute(() -> {
+            var arrow = launched[0];
+            var impact = BlockPos.containing(arrow.position().add(-0.1, 0, 0));
+            test.assertTrue(arrow.isAlive() && ((PersistentProjectileEntityAccessor) arrow).isInGround()
+                    && test.getLevel().getBlockState(impact).is(Blocks.COBBLESTONE)
+                    && impact.getY() > test.absolutePos(BlockPos.ZERO).getY()
+                    && arrow.getX() > nilo.getX() && nilo.getHealth() >= 8,
+                    "Flecha precisa ficar presa na cobertura antes de atingir o Nilo. Impacto=" + impact);
+            arrow.discard();
             command(owner, "cancelar");
             cleanDrops(test, 22, 13);
         });
         seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_dodge_hit", timeoutTicks = 100)
+    public void unprotectedCompanionLeavesTheShotLineBeforeImpact(GameTestHelper test) {
+        floor(test, 22, 15);
+        var owner = player(test);
+        owner.moveTo(test.absolutePos(new BlockPos(2, 1, 2)), 0, 0);
+        var nilo = companion(test, owner, 7, 1, 5);
+        var control = companion(test, owner, 7, 1, 11);
+        control.setNoAi(true);
+        setStableLowHp(control);
+        setStableLowHp(nilo);
+        nilo.defend = true;
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> holdTask()), "Manter a missão ativa");
+        var start = nilo.position();
+        Arrow[] shots = new Arrow[2];
+        var seq = test.startSequence();
+        seq.thenIdle(4);
+        seq.thenExecute(() -> {
+            shots[0] = shoot(test, start.add(10, 1.25, 0), new Vec3(-0.75, 0.30, 0));
+            shots[1] = shoot(test, control.position().add(10, 1.25, 0), new Vec3(-0.75, 0.30, 0));
+        });
+        seq.thenIdle(12);
+        seq.thenExecute(() -> {
+            boolean dodged = nilo.trace.recent(test.getLevel().getGameTime()).stream()
+                    .anyMatch(e -> e.contains("executada=DodgeProjectilesTask"));
+            test.assertTrue(dodged && shots[0].getX() > start.x && Math.abs(nilo.getZ() - start.z) > 0.6,
+                    "Sair da linha antes do impacto. Esquiva=" + dodged + " deslocamento=" + nilo.position().subtract(start)
+                            + " distância da flecha=" + (shots[0].getX() - start.x));
+        });
+        seq.thenIdle(7);
+        seq.thenExecute(() -> {
+            test.assertTrue(control.getHealth() < 8 && shots[1].isRemoved(), "O disparo paralelo deve atingir o controle parado");
+            test.assertTrue(nilo.getHealth() >= 8 && shots[0].getX() < start.x && countCobble(nilo) == 0,
+                    "Passagem da flecha sem dano ou parede. Vida=" + nilo.getHealth());
+            shots[0].discard();
+            control.discard();
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_vertical_miss", timeoutTicks = 80)
+    public void verticalMissDoesNotBuildOrDodge(GameTestHelper test) {
+        floor(test, 20, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 6, 1, 6);
+        setStableLowHp(nilo);
+        nilo.defend = true;
+        nilo.backpack().setItem(0, new ItemStack(Items.COBBLESTONE, 16));
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> holdTask()), "Manter a missão ativa");
+        var seq = test.startSequence();
+        seq.thenIdle(4);
+        seq.thenExecute(() -> shoot(test, nilo.position().add(5, 5, 0), new Vec3(0, -1, 0)));
+        seq.thenIdle(9);
+        seq.thenExecute(() -> {
+            var ev = nilo.trace.recent(test.getLevel().getGameTime());
+            test.assertTrue(countCobble(nilo) == 16 && ev.stream().noneMatch(e -> e.contains("proj=Arrow@")),
+                    "Queda lateral não deve acionar defesa ou consumir material");
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
+    private static Arrow shoot(GameTestHelper test, Vec3 start, Vec3 velocity) {
+        var arrow = new Arrow(EntityType.ARROW, test.getLevel());
+        arrow.setPos(start);
+        arrow.setDeltaMovement(velocity);
+        test.assertTrue(test.getLevel().addFreshEntity(arrow), "Inserir flecha real no servidor");
+        return arrow;
     }
 
     @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_late_arrow", timeoutTicks = 150)
@@ -504,6 +586,7 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
         double startX = nilo.getX();
         var holdGoal = test.absolutePos(new BlockPos(10, 1, 6));
 
+        String[] triggers = new String[2];
         long[] refusedTick = {-1L};
         long[] fallbackTick = {-1L};
         var seq = test.startSequence();
@@ -522,6 +605,15 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
                     && e.contains("inter=FAIL"));
             if (sawRefused && refusedTick[0] < 0) {
                 refusedTick[0] = test.getLevel().getGameTime();
+                // Simula duas propostas no mesmo tick sem executar a primeira.
+                var defense = findController(nilo).getMobDefenseChain();
+                var pos = nilo.position();
+                nilo.setPos(pos.add(0, 0, 4));
+                defense.getPriority();
+                triggers[0] = defense.getLastDefenseTrigger();
+                nilo.setPos(pos);
+                defense.getPriority();
+                triggers[1] = defense.getLastDefenseTrigger();
             }
             boolean sawFallback = ev.stream().anyMatch(e -> e.contains("tipo=defesa_selecao")
                     && e.contains("gatilho=wall_fallback_flee_backoff_construcao_vetada")
@@ -537,6 +629,9 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
                             + " cobble=" + countCobble(nilo) + " reaction=" + reaction + ")");
         });
         seq.thenExecute(() -> {
+            test.assertTrue("wall_projectile".equals(triggers[0])
+                            && "wall_fallback_flee_backoff_construcao_vetada".equals(triggers[1]),
+                    "Só avaliar outra posição não deve apagar o veto. Fora=" + triggers[0] + " volta=" + triggers[1]);
             for (int x = 11; x <= 14; x++) {
                 test.assertTrue(test.getBlockState(new BlockPos(x, 1, 6)).isAir()
                                 && test.getBlockState(new BlockPos(x, 2, 6)).isAir(),
@@ -633,6 +728,91 @@ public final class EngineProjectileDefense11BGameTests implements FabricGameTest
         nilo.setHealth(8.0F);
         nilo.getHungerManager().setFoodLevel(20);
         nilo.getHungerManager().setSaturationLevel(0.0F);
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_covered_stay", timeoutTicks = 120)
+    public void coveredCompanionStaysBehindWallWhileArrowIsInFlight(GameTestHelper test) {
+        floor(test, 22, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 6, 1, 6);
+        setStableLowHp(nilo);
+        nilo.defend = true;
+        nilo.backpack().setItem(0, new ItemStack(Items.COBBLESTONE, 16));
+        nilo.backpack().setItem(1, new ItemStack(Items.BREAD, 8));
+        // Cobertura sólida já erguida entre Nilo (6,1..2,6) e a flecha em voo vinda de +X.
+        test.setBlock(8, 1, 6, Blocks.COBBLESTONE);
+        test.setBlock(8, 2, 6, Blocks.COBBLESTONE);
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> holdTask()), "Manter missão ativa atrás da cobertura");
+
+        Arrow[] launched = new Arrow[1];
+        var seq = test.startSequence();
+        seq.thenIdle(3);
+        seq.thenExecute(() -> {
+            var spawn = test.absolutePos(new BlockPos(16, 2, 6));
+            launched[0] = shoot(test, new Vec3(spawn.getX() + 0.5, spawn.getY() + 0.4, spawn.getZ() + 0.5),
+                    new Vec3(-0.95, 0.16, 0.0));
+        });
+        seq.thenIdle(18);
+        seq.thenExecute(() -> {
+            var ev = nilo.trace.recent(test.getLevel().getGameTime());
+            boolean dodged = ev.stream().anyMatch(e -> e.contains("executada=DodgeProjectilesTask")
+                    || e.contains("proposta=DodgeProjectilesTask"));
+            boolean builtExtra = countCobble(nilo) != 16;
+            boolean arrowStopped = launched[0].isAlive() && ((PersistentProjectileEntityAccessor) launched[0]).isInGround();
+            assertShort(test, !dodged && !builtExtra && arrowStopped && nilo.getHealth() >= 8.0F, nilo,
+                    "Cobertura já presente não deve acionar esquiva nem gastar blocos (dodged=" + dodged
+                            + " cobble=" + countCobble(nilo) + " stopped=" + arrowStopped + ")");
+            launched[0].discard();
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
+    @GameTest(template = "nilo_tests:cliff", batch = "nilo_11b_dodge_setting_off", timeoutTicks = 120)
+    public void dodgeProjectilesSettingOffDisablesWallAndDodge(GameTestHelper test) {
+        floor(test, 22, 13);
+        var owner = player(test);
+        var nilo = companion(test, owner, 6, 1, 6);
+        setStableLowHp(nilo);
+        nilo.defend = true;
+        nilo.backpack().setItem(0, new ItemStack(Items.COBBLESTONE, 16));
+        nilo.backpack().setItem(1, new ItemStack(Items.BREAD, 8));
+        test.assertTrue(nilo.runEngine(owner, WorkNote.COMPLETE, ignored -> holdTask()), "Iniciar missão com esquiva desligada");
+
+        Arrow[] launched = new Arrow[1];
+        var seq = test.startSequence();
+        seq.thenIdle(2);
+        seq.thenExecute(() -> {
+            setDodgeProjectiles(findController(nilo), false);
+            var spawn = test.absolutePos(new BlockPos(16, 2, 6));
+            launched[0] = shoot(test, new Vec3(spawn.getX() + 0.5, spawn.getY() + 0.25, spawn.getZ() + 0.5),
+                    new Vec3(-0.75, 0.30, 0.0));
+        });
+        seq.thenIdle(16);
+        seq.thenExecute(() -> {
+            var ev = nilo.trace.recent(test.getLevel().getGameTime());
+            boolean triggeredWallOrDodge = ev.stream().anyMatch(e ->
+                    e.contains("proposta=ProjectileProtectionWallTask")
+                            || e.contains("proposta=DodgeProjectilesTask")
+                            || e.contains("executada=ProjectileProtectionWallTask")
+                            || e.contains("executada=DodgeProjectilesTask"));
+            assertShort(test, !triggeredWallOrDodge && countCobble(nilo) == 16, nilo,
+                    "Com dodgeProjectiles desligado não deve erguer parede nem esquivar (triggered="
+                            + triggeredWallOrDodge + " cobble=" + countCobble(nilo) + ")");
+            launched[0].discard();
+            command(owner, "cancelar");
+        });
+        seq.thenSucceed();
+    }
+
+    private static void setDodgeProjectiles(PlayerEngineController controller, boolean enabled) {
+        try {
+            var field = controller.getModSettings().getClass().getDeclaredField("dodgeProjectiles");
+            field.setAccessible(true);
+            field.setBoolean(controller.getModSettings(), enabled);
+        } catch (ReflectiveOperationException e) {
+            throw new AssertionError(e);
+        }
     }
 
     private static Task holdTask() {
