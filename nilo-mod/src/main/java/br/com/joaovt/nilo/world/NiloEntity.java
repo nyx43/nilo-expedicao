@@ -1004,6 +1004,14 @@ public final class NiloEntity extends PathfinderMob
         }
     }
 
+    // ENTITY_UNLOAD pode ser emitido antes de getRemovalReason() ficar disponível.
+    // A ordem serializada e o vínculo persistem conforme as regras da entidade.
+    public void onServerUnload(ServerLevel level) {
+        if (task != null || returning) order(Order.STAY);
+        engineInteraction.setDiagnosticListener(null);
+        updateBond(level);
+    }
+
     public void updateBond(ServerLevel level) {
         if (owner == null) return;
         if (getRemovalReason() != null && (task != null || returning)) order(Order.STAY);

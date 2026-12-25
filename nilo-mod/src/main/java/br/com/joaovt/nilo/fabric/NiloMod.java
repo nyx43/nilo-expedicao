@@ -57,7 +57,7 @@ public final class NiloMod implements ModInitializer {
             else HostileTargeting.attach(entity);
         });
         ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
-            if (entity instanceof NiloEntity nilo) nilo.updateBond(level);
+            if (entity instanceof NiloEntity nilo) nilo.onServerUnload(level);
         });
         ServerPlayConnectionEvents.JOIN.register((handler, sender, server) -> {
             if (config.autoJoin()) NiloBonds.onJoin(handler.player, COMPANION);

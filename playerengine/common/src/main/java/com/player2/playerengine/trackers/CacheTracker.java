@@ -2,7 +2,6 @@ package com.player2.playerengine.trackers;
 
 import com.player2.playerengine.PlayerEngineController;
 import com.player2.playerengine.automaton.api.cache.IWorldData;
-import net.minecraft.world.phys.Vec3;
 
 public class CacheTracker {
     PlayerEngineController mod;
@@ -15,10 +14,8 @@ public class CacheTracker {
 
     private void addCurrentPosToCache() {
         IWorldData worldData = mod.getBaritone().getWorldProvider().getCurrentWorld();
-        Vec3 curPos = mod.getPlayer().position();
-        int x = (int) curPos.x();
-        int z = (int) curPos.z();
-        worldData.addBlockPosToCache(x, z);
+        var pos = mod.getPlayer().blockPosition();
+        worldData.addBlockPosToCache(pos.getX(), pos.getZ());
     }
 
     public void tick() {
