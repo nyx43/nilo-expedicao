@@ -1,5 +1,7 @@
 # Nilo · Pendências conhecidas e guia de execução
 
+> **Estado em 25/12 após `ae8ecc3`**. A tabela e a seção 15 registram a revisão integrada. As seções anteriores preservam o diagnóstico de cada época. O protótipo da seção 13 já foi integrado. Não reaplicar o patch.
+
 > **Atualização da auditoria isolada de 25/12 — seção 12.** Três rodadas, 7.200 ticks de uma entidade com motor ativo. A publicação parcial do scanner ultrapassou o limite regional de 40 posições por tipo e gerou cópias repetidas. Para quem trabalha na 1.1C, consultar AU2 antes de alterar a escolha de picaretas. Evidências medidas e propostas de teste no fim do arquivo. O levantamento original e a ordem de execução da 1.1C foram preservados.
 
 **Referência de 25/12/2026** — Minecraft Java 1.21.1, Fabric, JDK 21. Base local em `main`: `1.1B` em `5864c80` e **`1.1B.1` revisada e consolidada localmente em `6eb658b`** (sem push; versão `0.5.0-alpha.1` e política `A3` preservadas). Atualize o estado de cada item conforme o Git e a execução real. Os caminhos do projeto partem da raiz da integração.
@@ -19,28 +21,28 @@ Os identificadores abaixo servem para o planejamento, testes e ponto de retomada
 | B3 | Configuração de esquiva, tipo de projétil e coordenadas | **Corrigido (`6eb658b`)**: `isDodgeProjectiles=false` + `alreadyCovered` + centro `(x+0.5, y, z+0.5)` | Concluído | §7 |
 | B4 | Tiro curvo, água, fogo, área e cobertura real | Limitações conhecidas | 1.1F e Fase 4 | §7 |
 | C1 | Orçamento e retomada de minério | Correção local ampliada para alvo substituído durante pausa. Uma cobrança por tentativa iniciada e coleta do próximo minério | Revisar | §1 |
-| C2 | Acesso lateral, suporte e repetição entre alvos | Proteções existentes, integração a provar | 1.1C | §1.2 |
-| C3 | Ferro ignorado e oportunidades de coleta | Episódio e filtros observados | 1.1C | §1.3 |
-| C4 | Queda para picareta de madeira e reposição | Episódio, estoque na hora desconhecido | 1.1C | §1.4 |
+| C2 | Acesso lateral, suporte e repetição entre alvos | Proteção de bordas e teto testada. Falta validar acesso em terreno natural | 1.1C | §1.2 e §15 |
+| C3 | Ferro ignorado e oportunidades de coleta | Resumo mostra amostra e motivo. Reproduzir o ferro ignorado | 1.1C | §1.3 e §15 |
+| C4 | Queda para picareta de madeira e reposição | Rota considera a mochila. Colheita e desgaste testados. Falta reposição após quebra | 1.1C | §1.4 e §15 |
 | C5 | Movimento, inventário ou reinício de quebra mascarando estagnação | Correção local por totais de alvos, tipo de interrupção e melhor porcentagem por bloco. Indicador apenas diagnóstico | Revisar | §2 |
-| C6 | Parada de aproximadamente 880 ticks | Episódio, causa aberta | 1.1C e 1.1F | §2.2 |
-| D1 | Tocha competindo com apoio durante subida | Oscilação em expedição, falta atribuir cada ação | 1.1D | §6 |
-| D2 | Reposição de uma unidade por vez e decisão antecipada | Registrado e visível no código | 1.1D | §6 |
-| D3 | Receita alterada, ausente, reserva e espaço | Cobertura parcial | 1.1D e 1.1F | §6, §10 |
-| E1 | Scanner acessa chunks em outra thread | Risco de concorrência | Até 1.1E, antes de ensaios longos | §4 |
-| E2 | Varreduras, alocações e picos no tempo de execução | Contagens e medições históricas | 1.1E | §4 |
+| C6 | Parada de aproximadamente 880 ticks | Alternância entre frentes testada. Causa dos 880 ticks aberta | 1.1C e 1.1F | §2.2 e §15 |
+| D1 | Tocha competindo com apoio durante subida | Apoios reservados protegidos. Repetir em subida natural | 1.1D | §6 e §15 |
+| D2 | Reposição de uma unidade por vez e decisão antecipada | Fabricação em lotes pela tarefa ativa testada | 1.1D | §6 e §15 |
+| D3 | Receita alterada, ausente, reserva e espaço | Receita ativa e reserva consideradas. Falta validar modpacks e sobras | 1.1D e 1.1F | §6, §10 e §15 |
+| E1 | Scanner acessa chunks em outra thread | Varredura regional incremental no servidor | Regressão e campo | §4 e §15 |
+| E2 | Varreduras, alocações e picos no tempo de execução | Medição de uma entidade. Falta comparação pareada e com grupos | 1.1E | §4 e §15 |
 | E3 | Sincronizações repetidas, edição concorrente e salvamento | Caminhos confirmados, custo a medir | 1.1E e 1.1E.2 | §5 |
-| E4 | Estado compartilhado nas buscas de portal | Interferência reproduzida em laboratório. Protótipo passou em cinco casos isolados | Adaptar à integração e testar novamente | §13 |
+| E4 | Estado compartilhado nas buscas de portal | Busca isolada por missão. Cinco casos passaram | Regressão e campo | §13 e §15 |
 | E5 | Responsabilidades concentradas e dependência de nomes | Observado | 1.1E.2 | §3 e §8 |
 | E6 | Janela do histórico, limpeza e custo do diagnóstico | Limites conhecidos | 1.1E e 1.1F | §8, §10 |
-| A3 | Dono ausente, morto, distante e retenção de chunks | Política em aberto | Medir antes da 1.1F | §9 |
+| A3 | Dono ausente, morto, distante e retenção de chunks | Ouvintes liberados ao descarregar. Política de retenção em aberto | Medir antes da 1.1F | §9 e §15 |
 | F1 | Expedição de referência e sequência da bruxa | Resultado natural pendente após correções | 1.1F | §10 |
 | F2 | Fabulously Optimized, receitas, proteção, pacote | Validação parcial | 1.1F | §10 |
 | R1 | Morte, renascimento único e recuperação | Especificada, sem implementação nesta rodada | 1.2 | §9 e §10.3 |
 | V1 | Trabalhador, preparação, navegação e missões compostas | Metas posteriores, fora do conserto atual | Fases 2–5 | §10 |
-| AU1 | Publicação parcial e reconstrução do cache do scanner | Medido em mundos isolados | 1.1E, prioridade alta | §12.1–2 |
+| AU1 | Publicação parcial e reconstrução do cache do scanner | Cache limitado antes da publicação. Medir com grupos | 1.1E, prioridade alta | §12.1–2 e §15 |
 | AU2 | Comandos e inventário durante avaliação de prioridades | Chamadas confirmadas, testar conflitos | 1.1C e 1.1E.2 | §12.3 |
-| AU3 | Cache de exploração em bordas negativas | Conversão errada reproduzida | Validar em navegação | §12.4 |
+| AU3 | Cache de exploração em bordas negativas | Conversão corrigida e testada em borda negativa | Regressão e campo | §12.4 e §15 |
 | AU4 | Dependências e ordem de refatoração | Inventário estrutural | 1.1E.2 | §12.5 |
 
 ### 0.1 Localização das fontes e limites de responsabilidade
@@ -590,3 +592,18 @@ Abrir o Minecraft e confirmar o espectador no cliente e no servidor antes de ini
 | Subida no escuro | Responsável por cada colocação ou quebra, iluminação, materiais e reposição | Preservar apoios, manter iluminação e avançar sem repetir trabalho |
 
 Para cada cenário, anotar o resultado observado, a versão e as condições iniciais. Informar tanto deslocamento a partir da origem quanto distância ao perseguidor. Repetir o mesmo caso após corrigir o código e conferir outro terreno para evitar uma solução que só funcione em uma arena.
+
+## 15. Correções integradas e limites das provas · 25/12/2026
+
+Base `c29d2d4`. O commit `c62cf43` reúne scanner, isolamento e descarregamento. O commit `ae8ecc3` completa o código validado com mineração, defesa e iluminação. O teste em terreno natural continua pendente. Se já houver uma rodada em `c29d2d4`, separar seus resultados e repetir os encontros na versão nova.
+
+- **C2, C6, C3 e C4**. A escavação protege as colunas que o corpo ocupa na borda e verifica a estabilidade acima do espaço lateral. Ao recusar um minério, tentar outra frente antes de insistir em vizinhos imediatos quando houver alternativa. O resumo de rejeição agora inclui uma posição, item e motivo, priorizando ferro. Rota e execução consideram a ferramenta capaz de colher mesmo fora da barra. A prova coletou ferro e confirmou o desgaste da picareta correta no inventário. Continuam em aberto o diagnóstico da parada histórica de 880 ticks, a reposição após quebra em expedição e a decisão de permitir novos acessos abaixo dos pés.
+- **B2 e iluminação**. Uma fuga de zumbi abriu a parede e levou o Nilo da arena elevada até a água. O recuo agora busca distância horizontal, evita construção e veta escavação no servidor durante a fuga. Confirmar em cavernas se a restrição impede saída útil. A iluminação evita ocupação de apoios planejados. A tarefa vencedora passa a controlar a fabricação com a receita ativa, limite de 20 como meta e reserva de carvão. Verificar modpacks, sobras, receitas alteradas e subida real. Os testes de saldo de fabricação usam área iluminada para separar o consumo de tochas por colocação.
+- **E1, AU1 e AU3**. O scanner regional agora processa no servidor até quatro seções não vazias por chamada. Limita cada tipo a 40 posições antes de publicar. A busca local revalida ao se deslocar e em até quatro ticks parado. Consultas filtram blocos removidos. A exploração registra coordenadas negativas pelo bloco ocupado. Conferidos recurso raro, troca de mundo, descarte, cancelamento e borda negativa. As sondas de troca usam mundos reais com mudança simulada de contexto. Falta medir passagem física e custo com grupos.
+- **E4 e descarregamento**. A busca do portal e seu indicador de abertura agora pertencem a cada missão. As cinco combinações isoladas passaram. Na sonda remota, após descarregar e cancelar, a contagem de ouvintes residuais caiu de seis para zero. A outra missão retomou e o inventário recarregado manteve os três diamantes. A política de retenção A3 permanece a mesma.
+
+**Medição exploratória**. Em 2.400 amostras com um Nilo e motor ativo, a mediana do scanner foi 0,698 ms, p95 de 1,314 ms, p99 de 1,877 ms e máximo de 40 posições por tipo no cache regional. A série histórica usada como referência teve p95 de 39,358 ms. Os mundos e revisões diferem. Repetir com carga pareada e 0, 1, 3, 5 e 10 Nilos antes de generalizar.
+
+**Validação**. JDK 21, Gradle offline. Usar `./gradlew :fabric:remapJar` no fork antes de `./nilo testar` em `nilo-mod`. Na rodada focada final passaram 27 casos, incluindo cinco repetições do retorno à bancada após combate. Na suíte completa passaram os 132 testes JUnit, sem pulos, e todos os 274 GameTests obrigatórios. Também passaram os 10 testes do painel com `python3 -B -m unittest equipe.test_painel equipe.test_edicao` em `nilo-mod`.
+
+**Próximas verificações**. Primeiro, observar a detecção, o tiro, a perda de alvo e a retomada da ordem com o cliente visível. Depois, registrar na expedição longa a última ação útil antes de cada pausa, as mudanças de alvo, os itens obtidos, o desgaste e o saldo de tochas. Para a etapa de arquitetura, medir a sincronização da mochila e separar decisões de alterações de inventário antes de dividir classes. Recuperação dos itens após morte continua na 1.2.

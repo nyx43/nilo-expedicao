@@ -1,5 +1,11 @@
 # Retomada do Nilo
 
+## 25/12/2026 • Revisão integrada após `c29d2d4`
+
+`c62cf43` limita o scanner, separa a busca por portal de cada missão e encerra ouvintes no descarregamento. `ae8ecc3` inclui as proteções de mineração e fuga, a seleção de picareta e a fabricação de tochas. O fork foi reconstruído. Passaram 132 JUnit, 274 GameTests e 10 testes do painel. Ver [pendências, seção 15](docs/PENDENCIAS-1.1.md) antes de retomar. As contagens mais antigas são históricas.
+
+Próxima prova de campo com João acompanhando no cliente em espectador desde antes da ordem. Usar terreno natural e confirmar que o esqueleto teve o Nilo como alvo. Registrar tiro, perda da perseguição e retorno ao trabalho separadamente. A expedição longa, a investigação da pausa de 880 ticks e a medição com vários Nilos continuam pendentes.
+
 ## 25/12/2026 • Revisão da Astra após a entrega do Neon
 
 Código e testes consolidados em `e716c2e` sobre `6eb658b`. Preservar o planejamento, a versão e a política do Neon. Os resultados abaixo substituem as contagens anteriores para esta cópia.
