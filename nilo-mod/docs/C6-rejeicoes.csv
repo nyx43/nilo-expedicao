@@ -1,0 +1,21 @@
+﻿seleção (tick mundo);rejeição (tick mundo);x;y;z;bloco;ticks sem avanço;rejeição anterior da mesma posição;CALC_STARTED observados;ticks com quebra ativa
+2588;2709;-29;70;-13;minecraft:birch_log;120;;4;0
+2709;2830;-29;71;-13;minecraft:birch_log;120;;3;0
+2830;2951;-29;72;-13;minecraft:birch_log;120;;3;0
+2951;3072;-35;72;-11;minecraft:oak_log;120;;3;0
+3072;3193;-29;73;-13;minecraft:birch_log;120;;3;0
+3193;3314;-35;73;-11;minecraft:oak_log;120;;3;0
+3314;3435;-29;74;-13;minecraft:birch_log;120;;3;0
+3435;3556;-35;74;-11;minecraft:oak_log;120;;3;0
+3556;3677;-29;75;-13;minecraft:birch_log;120;;3;0
+3677;3820;-13;71;-26;minecraft:birch_log;120;;4;0
+3820;3941;-13;72;-26;minecraft:birch_log;120;;3;0
+3941;4062;-29;70;-13;minecraft:birch_log;120;2709;3;0
+4062;4213;-29;71;-13;minecraft:birch_log;120;2830;5;0
+4213;4334;-29;72;-13;minecraft:birch_log;120;2951;3;0
+4334;4455;-35;72;-11;minecraft:oak_log;120;3072;3;0
+4455;4576;-29;73;-13;minecraft:birch_log;120;3193;3;0
+4576;4697;-35;73;-11;minecraft:oak_log;120;3314;3;0
+4697;4818;-29;74;-13;minecraft:birch_log;120;3435;3;0
+4818;4939;-23;76;-16;minecraft:oak_log;120;;3;0
+4939;5060;-29;75;-13;minecraft:birch_log;120;3677;3;0

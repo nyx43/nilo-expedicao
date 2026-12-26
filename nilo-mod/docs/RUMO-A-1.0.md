@@ -2,6 +2,8 @@
 
 A primeira versão jogável deve permitir sair com o Nilo, dar uma ordem, acompanhar o que ele faz, ajudá-lo se preciso e receber o resultado. O primeiro teste de diversão é uma viagem de sobrevivência com um amigo que consegue trabalhar por conta própria e voltar.
 
+Após o [campo C6](C6-CAMPO.md), usar a [revisão de comportamento por modo](REVISAO-COMO-JOGADOR.md) para identificar lacunas e discutir prioridades com João. As cinco fases permanecem em vigor.
+
 ## O que entra primeiro (5 fases oficiais)
 
 | Fase | Foco principal | O que o jogador consegue fazer | Critério para avançar |
