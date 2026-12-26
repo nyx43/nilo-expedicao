@@ -1,5 +1,7 @@
 # Nilo · Pendências conhecidas e guia de execução
 
+> **Chat e planejamento em 25/12** · Seção 16. Consultar o [guia de controle](COMANDOS-DE-TESTE.md) e [projetos futuros](PROJETOS-E-ARQUITETURA.md).
+
 > [Testes com João](TESTES-COM-JOAO.md) vale também para as seções 10 e 14. Confirmar somente o espectador deixa a preparação incompleta.
 
 > **Estado em 25/12 após `ae8ecc3`**. A tabela e a seção 15 registram a revisão integrada. As seções anteriores preservam o diagnóstico de cada época. O protótipo da seção 13 já foi integrado. Não reaplicar o patch.
@@ -584,7 +586,7 @@ Um dano genérico de teste aos 170 ticks foi aceito por A. A vida caiu de 20 par
 
 ### 14.2 Próximas observações
 
-Abrir o Minecraft e confirmar o espectador no cliente e no servidor antes de iniciar a missão. Acompanhar o Nilo sem interferir nas escolhas. Guardar um trecho anterior ao encontro e continuar até a retomada útil da ordem, morte ou limite de observação registrado. Distinguir um combate ainda em curso de uma fuga concluída.
+Aplicar primeiro o protocolo TESTES-COM-JOAO.md. Confirmar o espectador apenas na etapa de observação. Registrar em separado as intervenções de João controlando a conta dona na etapa participativa. Guardar um trecho anterior ao encontro e continuar até a retomada útil da ordem, morte ou limite de observação registrado. Distinguir um combate ainda em curso de uma fuga concluída.
 
 | Cenário | Evidência a registrar | O que falta demonstrar |
 |---|---|---|
@@ -609,3 +611,29 @@ Base `c29d2d4`. O commit `c62cf43` reúne scanner, isolamento e descarregamento.
 **Validação**. JDK 21, Gradle offline. Usar `./gradlew :fabric:remapJar` no fork antes de `./nilo testar` em `nilo-mod`. Na rodada focada final passaram 27 casos, incluindo cinco repetições do retorno à bancada após combate. Na suíte completa passaram os 132 testes JUnit, sem pulos, e todos os 274 GameTests obrigatórios. Também passaram os 10 testes do painel com `python3 -B -m unittest equipe.test_painel equipe.test_edicao` em `nilo-mod`.
 
 **Próximas verificações**. Primeiro, observar a detecção, o tiro, a perda de alvo e a retomada da ordem com o cliente visível. Depois, registrar na expedição longa a última ação útil antes de cada pausa, as mudanças de alvo, os itens obtidos, o desgaste e o saldo de tochas. Para a etapa de arquitetura, medir a sincronização da mochila e separar decisões de alterações de inventário antes de dividir classes. Recuperação dos itens após morte continua na 1.2.
+
+## 16. Chat, participação e evolução do projeto · 25/12/2026
+
+O código `1238266` sobre `99a8632` preserva o painel e acrescenta um menu de comandos com dez categorias. Consultas novas de mochila e equipamento leem o estado do servidor. A barra de ação usa inscrição temporária por dono e entidade, reavaliada a cada vinte ticks sem carregar regiões. Para observar o motor, o comando `/nilo agora` reaproveita ação, ameaça e decisão já amostradas. O usuário precisa confirmar com Enter os atalhos de missão, escavação e edição de fila.
+
+**Validação técnica.** Reconstruído o PlayerEngine e executado `./nilo testar` em cópia de `99a8632` com o chat. Passaram 132 JUnit e 278 GameTests. O primeiro teste de autorização usou um jogador simulado que ignora a troca para espectador. A regressão corrigida cria ServerPlayer com conexão embutida e exige a troca de modo antes de verificar as recusas. Cinco casos focados passaram. Os testes cobrem a sintaxe dos links, comandos de movimento, preservação da entidade e mochila, leitura, assinatura e autorização. Não atestam a renderização dos botões ou o comportamento em terreno natural.
+
+**Próximos passos.** Seguir TESTES-COM-JOAO.md. Verificar com João a largura do chat, o clique de consulta e de sugestão, a ação de Chamar em relevo natural e a leitura da barra. Verificar se o item vestido aparece no cliente e comparar descarte do dono com descarte de terceiro na cópia com os patches da Astra. Confirmar a captura de decisões em tempo real. A barra não exibe porcentagem para todas as missões, nem substitui o monitor completo do laboratório. Ao planejar a HUD, usar um modelo de leitura com unidade e tempo da observação. Não presumir que uma rota ativa equivale a minerar ou que deslocamento prova progresso.
+
+**Dependências em aberto.** Não há nova entrega do Sol nesta rodada. A escolha de floresta e o reconhecimento de árvores maiores continuam pendentes. Conferir `WoodcutTask.chooseTree`, `ForestTree`, `ForestSurvey` e o saldo em `WoodOrder` antes de mexer nos limites. O novo guia de arquitetura descreve um experimento de túnel curto e critérios para expansão, reforma e compatibilidade. Não altera a ordem da 1.1, a política de A3 ou o escopo da 1.2.
+
+### 16.1 Escudo do zero na cópia com coleta e armadura
+
+A validação de compatibilidade usou uma segunda cópia de `99a8632` com os patches de `9dee63e` e `c33c168` seguidos pelas mudanças de código de `1238266`. O fork foi reconstruído nessa cópia. Nenhum dos dois patches de coleta e armadura faz parte do commit do chat.
+
+**Ocorrência.** Na primeira suíte combinada passaram 132 JUnit e 290 de 291 GameTests. Em `EngineGameTests.engineCraftsShieldFromScratch`, o pedido `/nilo motor pegar shield 1` começou sem itens. O teste gera dois carvalhos e uma pequena reserva de pedra, ferro e carvão numa plataforma elevada. No limite de 4.500 ticks havia zero escudos, estado IDLE no menu e CraftInTableTask com exploração ativa. A origem reportada foi (11242153, 219, −13396127) e a posição final (11242248, 68, −13396168). O Nilo saiu da área preparada. Não há evidência suficiente para concluir em que momento, qual recurso procurava ou por que escolheu essa rota.
+
+**Controle.** O caso passou na suíte com chat sem os dois patches e passou isoladamente na combinação com os patches, em outro mundo, sem alteração de código ou prazo. Não atribuir a causa à coleta, ao equipamento ou à seleção de árvores sem comparação controlada.
+
+**Reprodução em suíte.** O caso voltou a falhar na segunda suíte completa em mundo novo, após passar isoladamente. Origem (−2801870, 219, −10580601), posição final (−2801855, 218, −10580585). O motor continuava em CraftInTableTask e explorando. O prazo original foi mantido. Tratar como bloqueio da combinação até explicar a divergência. Evitar repetir a suíte apenas para obter uma rodada verde.
+
+**Investigação dirigida.** Preservar o registro antes de reiniciar. Fixar origem, mundo e ordem dos testes, comparar cada patch e capturar a ordem de obtenção de troncos, tábuas, bancada, picareta, minério, combustível e ferro fundido. No primeiro destino fora da plataforma, registrar alvo, motivo de descarte dos recursos locais, estado do scanner e transição de tarefa. Identificar se o escudo faltou por falta de insumo, desvio de navegação, exploração do ambiente externo ou erro de sincronização. Manter o mesmo limite e a prova de escudo real na mochila ou mão secundária. Fazer a prova de campo em terreno natural separadamente.
+
+### 16.2 Outro resultado da segunda suíte combinada
+
+Segunda execução com os mesmos arquivos e outro mundo descartável. Passaram 132 JUnit e 289 de 291 GameTests. Além do escudo, falhou `EngineDiagnosticsPhase11AGameTests.torchPlaceBreakReplaceCycleAndSeparatePickup` em (−2801915, 219, −10580255). A prova esperava pelo menos duas colocações registradas, uma quebra e uma coleta. Observou uma colocação, zero quebras e duas coletas. Isso demonstra uma divergência no histórico. Não basta para afirmar que houve perda de itens. Conferir a posição, a luz e o estado do bloco em cada etapa, saldo, origem do drop e ordenação das observações antes de alterar o comportamento. O teste passou na primeira suíte combinada e no chat sem os patches. O pacote disponibilizado contém apenas o chat sobre a integração.

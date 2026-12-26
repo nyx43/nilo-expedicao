@@ -21,6 +21,8 @@ Ofereça acesso aos comandos relevantes. No modo de teste autorizado, `/gamemode
 
 ## Progresso e decisões
 
+[Comandos de teste](COMANDOS-DE-TESTE.md) descreve o menu privado, a barra de ação e a consulta detalhada. Confira `/nilo monitor ligar` e `/nilo agora`. A barra compacta não mostra todos os eventos e não substitui o monitor completo. Combine eventuais limitações antes de começar.
+
 O painel do apito, o chat e o monitor persistente são recursos diferentes. Uma tela externa de um laboratório anterior pode depender de instrumentação ausente nesta revisão. Não presuma que abre com o mod. Em missões do motor, confira com a conta dona `/nilo motor status`, `/nilo motor historico` e `/nilo motor diagnostico`. Ofereça `/nilo motor rota ligar` se João quiser a rota. Use os dados reais do servidor para o monitor, em modo de leitura e com identificação da entidade. Se não existir monitor compatível, prepare-o no ambiente de teste ou registre a falta antes da partida. Uma mensagem estática no chat não cumpre esse requisito.
 
 ## Durante e depois

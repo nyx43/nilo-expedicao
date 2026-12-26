@@ -2,6 +2,12 @@
 
 > **Antes de testar** · Antes de qualquer teste, apresente o roteiro e aguarde o sinal de João para o lote. Em jogo, confirme cliente visível, comandos de teste para João, controle do Nilo correto e monitor de progresso e decisões funcionando. Espectador sozinho é insuficiente. Se faltar algo, prepare o recurso ou combine a limitação com João antes de dar a ordem. [Roteiro de participação](docs/TESTES-COM-JOAO.md). As referências antigas a espectador descrevem só a observação.
 
+## 25/12/2026 • Controle pelo chat
+
+Base `99a8632`, comandos em `1238266`. Digitar `/nilo` no Minecraft para abrir o índice. Ler [guia de comandos](docs/COMANDOS-DE-TESTE.md), [planejamento de projetos](docs/PROJETOS-E-ARQUITETURA.md) e a seção 16 de [pendências](docs/PENDENCIAS-1.1.md). A versão com chat passou em 132 JUnit e 278 GameTests. Campo e confirmação visual continuam pendentes. Não presumir que o espectador controla o companheiro nem que o monitor compacto cobre todos os eventos.
+
+Astra entregou a coleta de comida e armadura em `9dee63e` e `c33c168` sobre `65497dc`, em cópia independente. Os commits do chat não incorporam essas mudanças. O ensaio combinado falhou duas vezes no escudo do zero em suíte, com sucesso isolado. Houve ainda divergência nos eventos de tocha na segunda suíte. Ler as seções 16.1 e 16.2 antes de integrar os patches. Sol ainda não recebeu o pedido de florestas.
+
 ## 25/12/2026 • Revisão integrada após `c29d2d4`
 
 `c62cf43` limita o scanner, separa a busca por portal de cada missão e encerra ouvintes no descarregamento. `ae8ecc3` inclui as proteções de mineração e fuga, a seleção de picareta e a fabricação de tochas. O fork foi reconstruído. Passaram 132 JUnit, 274 GameTests e 10 testes do painel. Ver [pendências, seção 15](docs/PENDENCIAS-1.1.md) antes de retomar. As contagens mais antigas são históricas.

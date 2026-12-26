@@ -20,7 +20,10 @@ carrega. Use Fila para ajustar próximos pedidos de madeira. Use Configurações
 para trocar a aparência e o destino. Fique a até oito blocos para mover itens.
 Agache e use o apito em seu barril ou baú para autorizar um depósito.
 
-/nilo mostra sugestões. /nilo status indica a localização. Use /nilo cancelar
+/nilo abre o menu privado. Azul consulta, amarelo sugere para editar e enviar.
+/nilo agora mostra a situação. /nilo monitor ligar exibe a barra do dono.
+/nilo menu companheiro oferece chamar, seguir, esperar e ver a mochila.
+/nilo status indica a localização. Use /nilo cancelar
 para interromper a ação. Para a madeira, /nilo pausar preserva o saldo e
 /nilo continuar retoma o trabalho.
 

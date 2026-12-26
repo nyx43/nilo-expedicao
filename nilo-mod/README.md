@@ -18,6 +18,8 @@ Para jogar pelo SKlauncher ou outro launcher, use um perfil de **Minecraft Java 
 
 ## Primeiros passos
 
+**Controle pelo chat.** Digite `/nilo` ou `/nilo ajuda`. Azul abre uma consulta, amarelo prepara o comando para editar e enviar. Experimente `/nilo agora`, `/nilo menu companheiro` e `/nilo monitor ligar`. Veja o [guia de comandos](docs/COMANDOS-DE-TESTE.md) e as [condições de teste](docs/TESTES-COM-JOAO.md).
+
 1. Faça uma cópia do mundo. Instale a mesma versão no servidor e nos clientes. No modpack, confira Nilo, PlayerEngine do pacote, Fabric API e Architectury. Aproveite as dependências compatíveis já instaladas. Mantenha uma única versão de cada mod.
 2. Ao gerar `config/nilo.properties`, a 0.5.0-alpha.1 ativa a entrada automática. Um arquivo antigo mantém a escolha salva e a ausência da chave nesse arquivo vale como desligado. Para ativar, use `autoJoin=true` antes de reabrir o mundo. Se faltar chão seguro, vá até uma clareira. O aviso vem pelo chat privado e o jogo tenta de novo por até 30 segundos.
 3. O apito leva uma pena, um graveto e um lingote de cobre em qualquer posição da grade. Use-o para chamar o primeiro Nilo, recuperar um Nilo descarregado ou abrir o painel se ele estiver presente. Com o apito no ar, agachar alterna entre seguir e esperar.

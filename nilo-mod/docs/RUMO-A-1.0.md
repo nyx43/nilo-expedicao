@@ -41,6 +41,8 @@ O Sobrevivente começa como modo experimental de teste. As capacidades de navega
 
 ## Decisões do jogador
 
+**Direção de longo prazo.** Ver [Projetos e arquitetura](PROJETOS-E-ARQUITETURA.md). Casas por estilo e tamanho, minas e túneis expansíveis, reforma de vilas, farms, redstone, personalidade local e compatibilidade entre versões são objetivos graduais. Priorizar o [chat de comandos](COMANDOS-DE-TESTE.md) para experimentar as ações antes de investir na interface gráfica. Usar tarefas locais sem IA obrigatória. A sequência oficial e a recuperação de itens na 1.2 permanecem.
+
 - Construir a pedido do jogador, por iniciativa própria em área autorizada ou para proteção emergencial, respeitando permissões e construções existentes. A base própria depende da missão. Usar prévia para obras ambíguas ou que possam modificar o patrimônio do jogador. Evitar fechar rotas de saída.
 - Aproveitar instalações acessíveis de vilas, como bancadas, abrigos e fornalhas. Verificar ocupação e acesso no momento da ação. Usar ou modificar bens do jogador somente com autorização. O acesso a uma estação não concede os itens de outro usuário.
 - Coletar excedentes com motivo e espaço. Reavaliar ao encontrar minérios e ao mudar o risco. Preparar ferro ou diamante conforme a oportunidade. Os 14 diamantes do ensaio são um caso de teste. Proteger itens de entrega, usar recursos próprios primeiro e registrar exceções autorizadas. Descartar apenas excedentes comuns permitidos.
