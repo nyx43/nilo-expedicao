@@ -40,6 +40,7 @@ public final class NiloBonds extends SavedData {
                          int nextTry, boolean retrying) {}
     private record Pending(ServerPlayer player, Bond bond, int deadline, EntityType<NiloEntity> type,
                            Login login) {}
+    final CompanionMonitor monitor = new CompanionMonitor();
     private final Map<UUID, Login> logins = new HashMap<>();
     private final Map<UUID, Bond> owners = new HashMap<>();
     private final Map<UUID, Pending> pending = new HashMap<>();
@@ -210,6 +211,7 @@ public final class NiloBonds extends SavedData {
         // Um evento tardio da conexão anterior não pode cancelar a nova.
         var current = server.getPlayerList().getPlayer(id);
         if (current != null && current != player) return;
+        data.monitor.stop(id);
         data.cancelPending(server, id);
         var bond = data.owners.get(id);
         if (bond == null) return;
@@ -244,6 +246,7 @@ public final class NiloBonds extends SavedData {
     public static void tick(MinecraftServer server) {
         NiloBonds data = server.overworld().getDataStorage().get(FACTORY, FILE);
         if (data == null) return;
+        data.monitor.tick(server);
         if (!data.logins.isEmpty()) data.processLogins(server);
         if (data.pending.isEmpty()) return;
         for (var entry : Map.copyOf(data.pending).entrySet()) {

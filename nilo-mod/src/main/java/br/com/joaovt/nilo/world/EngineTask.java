@@ -74,6 +74,8 @@ final class EngineTask implements CompanionTask {
     private String lastChainName = "";
     private String lastAction = "";
     private String lastDecision = "";
+    private String sampledThreat = "-";
+    private long sampledAt = -1;
     private final UsefulProgressTracker progressTracker = new UsefulProgressTracker();
     private int nextSample;
     private BlockPos lastBreakDenyPos;
@@ -318,6 +320,13 @@ final class EngineTask implements CompanionTask {
         return autonomous.save(age);
     }
 
+    // A consulta reutiliza a última observação do motor, sem procurar inimigos ou recalcular a rota.
+    record Observation(long tick, String action, String decision, String threat, boolean suspended) {}
+
+    Observation observation() {
+        return new Observation(sampledAt, lastAction, lastDecision, sampledThreat, suspended);
+    }
+
     String statusSummary() {
         String state = suspended ? "suspenso" : (controller.getUserTaskChain().isActive() ? "ativo" : "inativo");
         String taskName = rootTask == null ? "nenhuma" : rootTask.getClass().getSimpleName();
@@ -461,6 +470,8 @@ final class EngineTask implements CompanionTask {
             lastChainName = chainName;
             lastAction = action;
             lastDecision = decision;
+            sampledThreat = threat;
+            sampledAt = nilo.level().getGameTime();
             nextSample = age + 40;
             var path = pathing.getPath();
             String route = path.isPresent() ? "(" + path.get().getDest().toShortString() + ")" : "-";

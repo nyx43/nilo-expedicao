@@ -14,7 +14,6 @@ import com.mojang.brigadier.exceptions.CommandSyntaxException;
 import net.minecraft.ChatFormatting;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.arguments.ResourceLocationArgument;
-import net.minecraft.network.chat.ClickEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerPlayer;
 
@@ -25,7 +24,8 @@ public final class NiloCommands {
     public static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
         var root = literal("nilo")
                 .requires(source -> source.getEntity() instanceof ServerPlayer || source.hasPermission(2))
-                .executes(ctx -> help(ctx.getSource().getPlayerOrException()))
+                .executes(ctx -> ChatMenu.HOME.show(ctx.getSource().getPlayerOrException()))
+                .then(literal("ajuda").executes(ctx -> ChatMenu.HOME.show(ctx.getSource().getPlayerOrException())))
                 .then(literal("painel").executes(ctx -> panel(ctx.getSource().getPlayerOrException())))
                 .then(literal("base").executes(ctx -> base(ctx.getSource().getPlayerOrException(), false))
                         .then(literal("esquecer").executes(ctx -> base(ctx.getSource().getPlayerOrException(), true))))
@@ -48,6 +48,8 @@ public final class NiloCommands {
                         .executes(ctx -> start(ctx.getSource().getPlayerOrException(), 8))
                         .then(argument("quantidade", StringArgumentType.greedyString()).executes(NiloCommands::wood)))
                 .then(literal("fila").executes(ctx -> panel(ctx.getSource().getPlayerOrException()))
+                        .then(literal("listar").executes(ctx -> CompanionCommands.read(
+                                ctx.getSource().getPlayerOrException(), CompanionReport::queue)))
                         .then(argument("posicao", IntegerArgumentType.integer(1, OrderQueue.LIMIT))
                             .then(literal("remover").executes(ctx -> change(ctx, "remove")))
                             .then(literal("subir").executes(ctx -> change(ctx, "up")))
@@ -57,6 +59,8 @@ public final class NiloCommands {
                                     .executes(ctx -> change(ctx, "edit"))))));
         root.then(literal("defesa").then(literal("ligar").executes(ctx -> defend(ctx.getSource().getPlayerOrException(), true)))
                 .then(literal("desligar").executes(ctx -> defend(ctx.getSource().getPlayerOrException(), false))));
+        ChatMenu.attach(root);
+        CompanionCommands.attach(root);
         AiOrders.attach(root);
         EngineCommands.attach(root);
         ProjectCommands.attach(root);
@@ -150,26 +154,6 @@ public final class NiloCommands {
             return fail(owner, "nilo.invalid_amount");
         }
         return changed ? 1 : fail(owner, "nilo.no_order");
-    }
-
-    private static int help(ServerPlayer player) {
-        player.sendSystemMessage(Component.translatable("nilo.help").withStyle(ChatFormatting.GOLD));
-        player.sendSystemMessage(suggestion("painel").append("  ").append(suggestion("madeira 2p+9")).append("  ").append(suggestion("madeira 2 packs")));
-        player.sendSystemMessage(suggestion("status").append("  ").append(suggestion("continuar"))
-                .append("  ").append(suggestion("cancelar")));
-        player.sendSystemMessage(suggestion("kit ferro completo").append("  ").append(suggestion("minerar ferro 12")));
-        player.sendSystemMessage(suggestion("base").append("  ").append(suggestion("bioma minecraft:dark_forest")));
-        player.sendSystemMessage(suggestion("defesa ligar").append("  ").append(suggestion("aldeia")));
-        player.sendSystemMessage(suggestion("obra caminho").append("  ").append(suggestion("obra luzes")));
-        player.sendSystemMessage(suggestion("obra horta").append("  ").append(suggestion("colher")));
-        status(player);
-        return 1;
-    }
-
-    private static net.minecraft.network.chat.MutableComponent suggestion(String command) {
-        String input = "/nilo " + command;
-        return Component.literal(input).withStyle(style -> style.withColor(ChatFormatting.AQUA)
-                .withClickEvent(new ClickEvent(ClickEvent.Action.SUGGEST_COMMAND, input)));
     }
 
     private static int status(ServerPlayer player) {

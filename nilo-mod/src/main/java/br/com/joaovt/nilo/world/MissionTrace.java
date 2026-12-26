@@ -456,6 +456,12 @@ public final class MissionTrace {
         while (!events.isEmpty() && tick - events.getFirst().lastTick() >= WINDOW) events.removeFirst();
     }
 
+    String lastObservation(long tick) {
+        var e = events.peekLast();
+        if (e == null || e.sequence() != sequence || tick - e.lastTick() >= WINDOW) return null;
+        return "Último evento t=" + e.lastTick() + " • " + e.type() + " • " + truncate(e.detail(), 140);
+    }
+
     List<String> recent(long tick) {
         expire(tick);
         return events.stream().map(Event::format).toList();

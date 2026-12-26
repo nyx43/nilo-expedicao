@@ -267,6 +267,10 @@ public final class NiloEntity extends PathfinderMob
         if (task instanceof EngineTask engineTask) engineTask.setDefend(enabled);
     }
 
+    EngineTask.Observation engineObservation() {
+        return task instanceof EngineTask engine ? engine.observation() : null;
+    }
+
     public String engineStatus() {
         return task instanceof EngineTask engineTask ? engineTask.statusSummary() : null;
     }

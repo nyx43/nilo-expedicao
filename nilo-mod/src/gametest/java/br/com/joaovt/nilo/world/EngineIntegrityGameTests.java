@@ -46,6 +46,99 @@ import net.minecraft.core.Direction;
 
 /** Testes de regressão para integridade de inventário, conservação em baús e morte durante tarefas. */
 public final class EngineIntegrityGameTests implements FabricGameTest {
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_chat_links")
+    public void chatLinksResolve(GameTestHelper test) {
+        var owner = player(test);
+        var dispatcher = owner.server.getCommands().getDispatcher();
+        test.assertTrue(dispatcher.getRoot().getChild("nilo").getCommand() != null, "Menu na raiz");
+        test.assertTrue(command(owner, "menu") == 1, "Abrir sem vínculo");
+        for (var page : ChatMenu.PAGES) {
+            test.assertTrue(command(owner, "menu " + page.id()) == 1, "Abrir " + page.id());
+            for (var link : page.links()) {
+                var event = link.component().getStyle().getClickEvent();
+                test.assertTrue(event != null && event.getValue().equals("/nilo " + link.command()), "Destino do link");
+                test.assertTrue(event.getAction() == (link.direct() ? net.minecraft.network.chat.ClickEvent.Action.RUN_COMMAND
+                        : net.minecraft.network.chat.ClickEvent.Action.SUGGEST_COMMAND), "Modo correto de clique");
+                var parsed = dispatcher.parse(event.getValue().substring(1), owner.createCommandSourceStack());
+                test.assertTrue(!parsed.getReader().canRead() && parsed.getContext().getCommand() != null,
+                        "Comando registrado e completo " + link.command());
+                if (link.direct()) {
+                    test.assertTrue(link.command().startsWith("menu ") || java.util.Set.of("status", "agora", "painel",
+                            "mochila", "equipamento", "fila listar", "base", "aldeia", "motor historico",
+                            "motor status", "motor diagnostico").contains(link.command()), "Clique de consulta");
+                }
+            }
+        }
+        test.assertTrue(command(owner, "chamar") == 0 && NiloBonds.lastEntityId(owner) == null,
+                "Chamar não cria outro companheiro");
+        test.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_chat_orders")
+    public void chatCompanionOrders(GameTestHelper test) {
+        var owner = player(test);
+        var n = companion(test, owner);
+        var id = n.getUUID();
+        n.backpack().setItem(2, new ItemStack(Items.DIAMOND, 3));
+        test.assertTrue(command(owner, "esperar") == 1 && command(owner, "esperar") == 1
+                && n.order() == br.com.joaovt.nilo.core.CompanionBrain.Order.STAY, "Espera idempotente");
+        test.assertTrue(command(owner, "seguir") == 1 && command(owner, "seguir") == 1
+                && n.order() == br.com.joaovt.nilo.core.CompanionBrain.Order.FOLLOW, "Seguir idempotente");
+        n.moveTo(owner.getX() + 10, owner.getY(), owner.getZ());
+        test.assertTrue(command(owner, "chamar") == 1 && n.distanceTo(owner) < 5
+                && id.equals(NiloBonds.lastEntityId(owner)) && n.backpack().countItem(Items.DIAMOND) == 3,
+                "Chamar traz a entidade original e conserva a mochila");
+        test.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_chat_monitor")
+    public void chatMonitorAndInventory(GameTestHelper test) {
+        var owner = player(test);
+        var n = companion(test, owner);
+        n.backpack().setItem(35, new ItemStack(Items.POTATO, 2));
+        n.orders.queue.add(28);
+        var monitor = NiloBonds.of(owner.server).monitor;
+        for (String cmd : List.of("agora", "equipamento", "mochila", "mochila 4", "fila listar",
+                "monitor ligar", "monitor ligar", "monitor")) {
+            test.assertTrue(command(owner, cmd) == 1, cmd);
+        }
+        test.assertTrue(monitor.enabled(owner.getUUID()) && n.backpack().countItem(Items.POTATO) == 2
+                && n.orders.queue.get(0).value() == 28 && !n.collecting(), "Somente leitura");
+        test.assertTrue(command(owner, "monitor desligar") == 1 && !monitor.enabled(owner.getUUID()), "Parar");
+        command(owner, "monitor ligar");
+        NiloBonds.stopPlayerTasks(owner);
+        test.assertTrue(!monitor.enabled(owner.getUUID()), "Limpar assinatura ao sair");
+        test.succeed();
+    }
+
+    @GameTest(template = "nilo_tests:grove", batch = "nilo_chat_guard")
+    public void chatControlGuards(GameTestHelper test) {
+        // makeMockServerPlayerInLevel ignora a troca de modo em isSpectator().
+        var level = test.getLevel();
+        var server = level.getServer();
+        var profile = new com.mojang.authlib.GameProfile(java.util.UUID.randomUUID(), "nilo-chat");
+        var cookie = net.minecraft.server.network.CommonListenerCookie.createInitial(profile, false);
+        var owner = new ServerPlayer(server, level, profile, cookie.clientInformation());
+        var connection = new net.minecraft.network.Connection(net.minecraft.network.protocol.PacketFlow.SERVERBOUND);
+        new io.netty.channel.embedded.EmbeddedChannel(connection);
+        server.getPlayerList().placeNewPlayer(connection, owner, cookie);
+        owner.moveTo(test.absolutePos(new BlockPos(3, 1, 5)), 0, 0);
+        var n = companion(test, owner);
+        var stranger = player(test);
+        test.assertTrue(command(stranger, "esperar") == 0 && command(stranger, "mochila") == 0, "Sem acesso alheio");
+        owner.setGameMode(net.minecraft.world.level.GameType.SPECTATOR);
+        test.assertTrue(owner.isSpectator(), "O dono entrou de fato em espectador");
+        test.assertTrue(command(owner, "agora") == 1 && command(owner, "esperar") == 0
+                && command(owner, "chamar") == 0, "Espectador apenas consulta");
+        owner.setGameMode(net.minecraft.world.level.GameType.SURVIVAL);
+        test.assertTrue(n.runEngine(owner, WorkNote.COMPLETE, mod -> new IdleLifecycleTask()), "Iniciar trabalho");
+        test.assertTrue(command(owner, "agora") == 1 && n.engineObservation() != null, "Consulta sem interromper o motor");
+        test.assertTrue(command(owner, "esperar") == 0 && command(owner, "seguir") == 0
+                && command(owner, "chamar") == 0 && n.collecting(), "Não interromper trabalho em curso");
+        command(owner, "cancelar");
+        test.succeed();
+    }
+
     @GameTest(template = "nilo_tests:grove", batch = "nilo_engine_iron_tool")
     public void ironOreOnlyDropsWithSuitablePickaxe(GameTestHelper test) {
         var owner = player(test);
